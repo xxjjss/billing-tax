@@ -1,0 +1,14 @@
+# raw bills (optional, may contain sensitive data)
+bills/
+
+# generated artifacts
+out/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# os / editor
+.DS_Store

@@ -1,0 +1,29 @@
+{
+  "flags": {
+    "has_tax_line": { "regex": "tax|税|增值税" },
+    "vat_included": { "regex": "vat|含税|已含税" },
+    "reimbursable": { "regex": "reimburs|报销" }
+  },
+  "categories": {
+    "office_supplies": {
+      "keywords": ["desk", "paper", "stationery", "办公用品"],
+      "threshold": 0
+    },
+    "travel": {
+      "keywords": ["flight", "hotel", "train", "cab", "差旅", "高铁", "机票", "酒店"],
+      "threshold": 0
+    },
+    "meals_entertainment": {
+      "keywords": ["restaurant", "dinner", "lunch", "餐饮", "招待"],
+      "threshold": 0
+    },
+    "utilities": {
+      "keywords": ["electric", "internet", "phone", "电费", "网费", "话费"],
+      "threshold": 0
+    },
+    "low_value_exempt": {
+      "keywords": [],
+      "threshold": 200
+    }
+  }
+}

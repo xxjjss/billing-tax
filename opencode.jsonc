@@ -1,0 +1,49 @@
+{
+  // Unified opencode config template for billing-tax.
+  // Edit model/agent defaults here; every piece of the pipeline
+  // (scripts, agents, skills) is wired up or documented from this file.
+  "$schema": "https://opencode.ai/config.json",
+
+  // Point agents at the pipeline docs so they understand the data flow.
+  "instructions": ["README.md", "scripts/README.md"],
+
+  // Auto-load the skills under skills/ (one folder per skill, SKILL.md inside).
+  "skills": {
+    "paths": ["skills"]
+  },
+
+  // Reference the deterministic scripts as context for agents.
+  "references": {
+    "scripts": {
+      "path": "scripts",
+      "description": "Deterministic bill ingestion, classification, and tax export scripts. Read before calling any scripts/*.py."
+    }
+  },
+
+  // Default model is inherited from your global/account config.
+  // Uncomment to pin one for this repo:
+  // "model": "provider/model-id",
+
+  // Permissions: keep destructive shell usage explicit.
+  "permission": {
+    "bash": {
+      "*": "ask",
+      "python3 scripts/*": "allow",
+      "ls *": "allow",
+      "git status": "allow",
+      "git diff *": "allow",
+      "git log *": "allow"
+    }
+  },
+
+  // Agents live in agents/ as markdown scaffolds. opencode does not
+  // auto-load from a custom path, so to activate them copy into
+  // .opencode/agents/ (see README). Example inline definition:
+  // "agent": {
+  //   "bill-reader": {
+  //     "description": "Reads raw bills into bill/v1 JSON.",
+  //     "mode": "subagent",
+  //     "prompt": "..."
+  //   }
+  // }
+}
