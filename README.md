@@ -33,6 +33,10 @@ bill/v1 规范化账单 (out/bills/*.json)
 ## 使用
 
 ```bash
+# 0. 安装到 app-folder(读取 config.yaml.template,生成/合并 config.yaml,
+#    复制脚本到 bin、组件到 app-folder,并把 agents/skills 注册到 .opencode/)
+./install.sh
+
 # 1. 摄取账单（原始 CSV / 文本）
 python3 scripts/ingest_bill.py bills/example.csv --vendor "ACME"
 
@@ -49,14 +53,11 @@ python3 scripts/generate_tax_docs.py
 
 ## opencode 配置
 
-- 配置模版：根目录 `opencode.jsonc`；`skills.paths` 已启用 `skills/`，
+- 配置模版：根目录 `opencode.jsonc`；`skills.paths` 指向 `.opencode/skills`，
   agent 会自动获得管线文档上下文。
-- **agents 加载**：opencode 只在 `.opencode/agents/` 下自动加载 agent。
-  `agents/*.md` 是本仓库的源文件；要激活它们，复制到 `.opencode/agents/`：
-
-  ```bash
-  mkdir -p .opencode/agents && cp agents/*.md .opencode/agents/
-  ```
+- **agents/skills 加载**：opencode 自动加载 `.opencode/agents` 与
+  `.opencode/skills`。运行 `./install.sh` 会将 `agents/*.md` 与
+  `skills/*/SKILL.md` 物化到 `.opencode/`（该目录已 gitignore）。
 
 - 修改 config 后需重启 opencode 生效。
 

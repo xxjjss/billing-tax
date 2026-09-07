@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# install.sh - 安装 billing-tax 应用到 app-folder(来自 config.yaml.template)
+#
+# 所做工作:
+#   1. 读取 config.yaml.template 中的 app-folder 并创建应用目录
+#   2. 应用目录下创建/合并 config.yaml(template 新增字段追加到已有配置)
+#   3. 复制 scripts/ 到 {app-folder}/bin,并检查 PATH
+#   4. 复制 config_loader / logging_helper / config.yaml.template 等组件到 app-folder
+#   5. 物化 agents/ + skills/ 到 .opencode/,让 opencode 自动发现
+#      并同步 opencode.jsonc 的 skills.paths 注册到 .opencode/skills
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEMPLATE="$REPO_DIR/config.yaml.template"
+
+#--------------------------------------------------------------
+# 1. 读取 app-folder
+#--------------------------------------------------------------
+read_app_folder() {
+  local line value
+  line="$(sed -n 's/^app-folder:[[:space:]]*//p' "$TEMPLATE" | head -n 1)"
+  value="${line%%#*}"        # 去掉行内注释
+  value="${value//\"/}"      # 去掉双引号
+  value="${value//\'/}"      # 去掉单引号
+  value="$(printf '%s' "$value" | sed 's/[[:space:]]*$//')"  # 去掉末尾空白
+  value="${value/#\~/$HOME}" # 展开 ~
+  printf '%s' "$value"
+}
+
+APP_FOLDER="$(read_app_folder)"
+if [[ -z "$APP_FOLDER" ]]; then
+  echo "error: 无法从 $TEMPLATE 读取 app-folder" >&2
+  exit 1
+fi
+BIN_DIR="$APP_FOLDER/bin"
+
+echo "==> 应用目录: $APP_FOLDER"
+mkdir -p "$BIN_DIR"
+
+#--------------------------------------------------------------
+# 2. 应用目录 config.yaml 创建/合并
+#--------------------------------------------------------------
+APP_CONFIG="$APP_FOLDER/config.yaml"
+
+# 将 src 中 dst 缺失的顶层 key 块(含其缩进子块)追加到 dst
+append_missing_top_level() {
+  local src="$1" dst="$2"
+  local dst_keys key block
+  dst_keys="$({ grep -E '^[^[:space:]#].*:' "$dst" || true; } | sed -E 's/^([^:]*):.*/\1/')"
+  while IFS= read -r key; do
+    if [[ -z "$key" ]] || printf '%s\n' "$dst_keys" | grep -qxF "$key"; then
+      continue
+    fi
+    block="$(awk -v key="$key" '
+      function is_top(l) { return (l ~ /^[^[:space:]#]/ && l ~ /:/) }
+      {
+        if (on) {
+          if (is_top($0) && $0 !~ "^" key "[[:space:]]*:") exit
+          print
+        } else if ($0 ~ "^" key "[[:space:]]*:") { on = 1; print }
+      }' "$src")"
+    if [[ -n "$block" ]]; then
+      printf '\n%s\n' "$block" >> "$dst"
+      echo "  config.yaml 已追加新字段: $key"
+    fi
+  done < <(grep -E '^[^[:space:]#].*:' "$src" | sed -E 's/^([^:]*):.*/\1/')
+}
+
+if [[ ! -f "$APP_CONFIG" ]]; then
+  cp "$TEMPLATE" "$APP_CONFIG"
+  echo "==> 已创建 $APP_CONFIG (复制自 config.yaml.template)"
+else
+  echo "==> 合并配置字段 -> $APP_CONFIG"
+  append_missing_top_level "$TEMPLATE" "$APP_CONFIG"
+fi
+
+#--------------------------------------------------------------
+# 3. 复制 scripts/ 到 bin,检查 PATH
+#--------------------------------------------------------------
+echo "==> 复制脚本到 $BIN_DIR"
+cp "$REPO_DIR"/scripts/*.py "$BIN_DIR"/
+cp -R "$REPO_DIR/scripts/schemas" "$BIN_DIR/schemas" 2>/dev/null || true
+
+case ":${PATH}:" in
+  *":${BIN_DIR}:"*) echo "  PATH 已包含 $BIN_DIR";;
+  *)
+    echo "  提示: $BIN_DIR 不在系统 PATH 中。请添加后命令行可直接运行脚本,例如:"
+    echo "      export PATH=\"$BIN_DIR:\$PATH\""
+    ;;
+esac
+
+#--------------------------------------------------------------
+# 4. 复制根目录组件(config 与 log helper)到 app-folder
+#--------------------------------------------------------------
+echo "==> 复制组件到 $APP_FOLDER"
+cp "$REPO_DIR/config_loader.py" "$REPO_DIR/logging_helper.py" "$APP_FOLDER"/
+
+#--------------------------------------------------------------
+# 5. 物化 agents/skills 到 .opencode/,供 opencode 自动发现
+#--------------------------------------------------------------
+OP_AGENTS="$REPO_DIR/.opencode/agents"
+OP_SKILLS="$REPO_DIR/.opencode/skills"
+echo "==> 同步 opencode 组件到 .opencode/"
+mkdir -p "$OP_AGENTS" "$OP_SKILLS"
+
+cp "$REPO_DIR"/agents/*.md "$OP_AGENTS"/ 2>/dev/null || true
+for skill_dir in "$REPO_DIR"/skills/*/; do
+  [[ -d "$skill_dir" ]] || continue
+  name="$(basename "$skill_dir")"
+  mkdir -p "$OP_SKILLS/$name"
+  cp -R "$skill_dir". "$OP_SKILLS/$name"/
+done
+
+# 注册:同步 opencode.jsonc 的 skills.paths 指向物化后的 .opencode/skills,
+# 避免与源 skills/ 重复注册
+JSONC="$REPO_DIR/opencode.jsonc"
+if grep -q '"paths"[[:space:]]*:[[:space:]]*\["skills"\]' "$JSONC"; then
+  sed -i.bak -E 's#("paths"[[:space:]]*:[[:space:]]*\[)["'\''"]skills["'\''"](\])#\1".opencode/skills"\2#' "$JSONC"
+  rm -f "$JSONC.bak"
+  echo "  已更新 $JSONC: skills.paths -> .opencode/skills"
+fi
+
+#--------------------------------------------------------------
+echo ""
+echo "==> 安装完成"
+echo "    应用目录 : $APP_FOLDER"
+echo "    config   : $APP_CONFIG"
+echo "    bin      : $BIN_DIR"
+echo "    组件     : $APP_FOLDER/{config_loader.py,logging_helper.py}"
+echo "    opencode : $OP_AGENTS, $OP_SKILLS"
+echo ""
+echo "下一步建议:"
+echo "  1) 把 $BIN_DIR 加入 PATH(如未自动加入)"
+echo "  2) 重启 opencode,使新注册的 agents/skills 生效"

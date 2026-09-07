@@ -1,0 +1,212 @@
+# receipt.schema.yaml —— 单条账单/消费记录（Receipt）字段定义
+#
+# 定义每一个账单字段的类型、取值约束与含义，供 bill-reading agent 与
+# scripts/ 校验使用（JSON Schema draft-07 的 YAML 表达）。
+#
+# 必填字段：charge_type, charge_subtype, amount, merchant, order_date
+# 其余字段可选。charge_subtype 的合法取值取决于 charge_type（见下方 allOf 约束）。
+
+$schema: http://json-schema.org/draft-07/schema#
+$id: receipt.schema.yaml
+title: 账单记录（Receipt）
+description: >-
+  一条账单/消费记录。收费类型 + 收费子类决定税务分类口径；下单日期与结算
+  日期按消费场景（网购/旅行/utility）有不同的定义规则。
+type: object
+required:
+  - charge_type
+  - charge_subtype
+  - amount
+  - merchant
+  - order_date
+properties:
+  charge_type:
+    type: string
+    description: 收费类型。消费归属的三大类之一。
+    enum:
+      - 房产
+      - 购物
+      - 旅行
+    examples:
+      - 购房/租房相关的账单或消费
+      - 日常购物
+      - 出行旅行
+  charge_subtype:
+    type: string
+    minLength: 1
+    description: >-
+      收费子类，必须填写；无法归入该收费类型下列出的子类时，填“其他”。
+      合法值随 charge_type 变化，见底部 allOf 约束。
+    enum:
+      # 房产
+      - 水
+      - 电
+      - 煤气
+      - 垃圾
+      - 网络
+      - 地税
+      - 保险
+      - 房贷利息
+      - 建材
+      - 维修
+      - 花园维护
+      # 购物
+      - 餐馆（WA州内）
+      - 食品
+      - 日用保洁
+      - 衣物
+      - 电器
+      - 加油（WA州内）
+      - 其他家用
+      - 交通（WA州内）
+      # 旅行
+      - 酒店
+      - 机票
+      - 租车
+      - 餐馆（WA州外）
+      - 签证护照费用
+      - 加油（WA州外）
+      - 地面交通（WA州外）
+      - 门票
+      - 旅行团费
+      # 无法归类
+      - 其他
+    examples:
+      - 电
+      - 食品
+      - 机票
+  amount:
+    type: number
+    minimum: 0
+    description: 金额，单位为美元（USD），可以为 0。
+    examples:
+      - 12.99
+      - 0
+  other_cost:
+    type: string
+    description: >-
+      其他代价（可选）。若机票、酒店等用点数/里程等预定，在此填写点数数量；
+      若金额不是美元，在此注明实际币种与金额。
+    examples:
+      - "0 points"
+      - "300000 里程"
+      - "点数为 50000；金额单位为 CNY 300"
+  merchant:
+    type: string
+    minLength: 1
+    description: 商家名称，必填。如 amazon、alibaba、淘宝、xfinity 等。
+    examples:
+      - amazon
+      - xfinity
+      - 淘宝
+  order_date:
+    type: string
+    format: date
+    description: >-
+      下单日期，必填，格式 YYYY-MM-DD。一般购物为购买日期；utility
+      （水电气等）为收到账单通知的日期；旅行类为下单/预订日期。
+    examples:
+      - "2026-09-01"
+  settle_date:
+    type: string
+    format: date
+    description: >-
+      结算日期，可选，格式 YYYY-MM-DD。一般购物与下单日期相同；网购
+      （如 amazon）为送达日期；机票为第一个飞行日期；酒店为 check-in
+      日期；utility 为账单 due date。
+    examples:
+      - "2026-09-05"
+  address:
+    type: string
+    description: >-
+      地址（可选）。网购和房产相关消费应尽量填写（收货地址、房产所在地等）。
+    examples:
+      - "1234 Main St, Seattle, WA 98101"
+  note:
+    type: string
+    description: >-
+      备注（可选）。补充信息，如具体买了什么、utility 账单覆盖的日期时段等。
+    examples:
+      - 不锈钢炒锅，32cm
+      - 电费，覆盖 2026-08-01 至 2026-08-31
+allOf:
+  # 收费子类必须与收费类型匹配；无法归类一律填“其他”
+  - if:
+      properties:
+        charge_type:
+          const: 房产
+    then:
+      properties:
+        charge_subtype:
+          enum:
+            - 水
+            - 电
+            - 煤气
+            - 垃圾
+            - 网络
+            - 地税
+            - 保险
+            - 房贷利息
+            - 建材
+            - 维修
+            - 花园维护
+            - 其他
+  - if:
+      properties:
+        charge_type:
+          const: 购物
+    then:
+      properties:
+        charge_subtype:
+          enum:
+            - 餐馆（WA州内）
+            - 食品
+            - 日用保洁
+            - 衣物
+            - 电器
+            - 加油（WA州内）
+            - 其他家用
+            - 交通（WA州内）
+            - 其他
+  - if:
+      properties:
+        charge_type:
+          const: 旅行
+    then:
+      properties:
+        charge_subtype:
+          enum:
+            - 酒店
+            - 机票
+            - 租车
+            - 餐馆（WA州外）
+            - 签证护照费用
+            - 加油（WA州外）
+            - 地面交通（WA州外）
+            - 门票
+            - 旅行团费
+            - 其他
+examples:
+  - charge_type: 购物
+    charge_subtype: 食品
+    amount: 26.35
+    merchant: amazon
+    order_date: "2026-09-01"
+    settle_date: "2026-09-04"
+    address: 1234 Main St, Seattle, WA 98101
+    note: 大米 10lb + 牛奶 2 盒
+  - charge_type: 旅行
+    charge_subtype: 机票
+    amount: 0
+    other_cost: 里程 35000
+    merchant: Alaska Airlines
+    order_date: "2026-09-01"
+    settle_date: "2026-12-24"
+    note: SEA -> SFO，2026-12-24 首飞
+  - charge_type: 房产
+    charge_subtype: 电
+    amount: 84.9
+    merchant: Seattle City Light
+    order_date: "2026-09-02"
+    settle_date: "2026-09-25"
+    note: 电费，覆盖 2026-08-01 至 2026-08-31

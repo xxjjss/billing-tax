@@ -6,9 +6,16 @@ that sits under or behind it.
 
 ## Pipeline
 
-    1. ingest_bill.py   raw bill (CSV export / text dump) -> out/bills/*.json
-    2. classify.py      rule-based tax classification          -> out/classified.json
-    3. generate_tax_docs.py  classified items                  -> out/tax_export.csv
+1. ingest_bill.py   raw bill (CSV export / text dump) -> out/bills/*.json
+2. classify.py      rule-based tax classification          -> out/classified.json
+3. generate_tax_docs.py  classified items                  -> out/tax_export.csv
+
+Email 下载与附件解码:
+
+    read-gmail.py / read-yahoo.py  按日期下载邮件为 JSON (~/.log/email/download)
+    decode-attachment.py           将邮件 JSON 中的 base64 附件解码到
+                                   config 的 decode-attachment.outPath
+                                   ({app-folder}/out/attachments)
 
 ## Usage
 

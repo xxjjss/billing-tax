@@ -1,0 +1,13 @@
+app-folder: ~/billing-tax
+
+logging: 
+    dir: "{app-folder}/.log"
+    maxBytes: 1M
+    backupCount: 10
+    encoding: "utf-8"
+
+decode-attachment:
+    outPath: "{app-folder}/out/attachments"
+
+email:
+    outPath: "{app-folder}/email"

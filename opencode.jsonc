@@ -7,9 +7,11 @@
   // Point agents at the pipeline docs so they understand the data flow.
   "instructions": ["README.md", "scripts/README.md"],
 
-  // Auto-load the skills under skills/ (one folder per skill, SKILL.md inside).
+  // opencode auto-loads .opencode/agents and .opencode/skills by default.
+  // install.sh materializes agents/ + skills/ (repo source) into .opencode/
+  // and keeps this registered to .opencode/skills to avoid duplicate loading.
   "skills": {
-    "paths": ["skills"]
+    "paths": [".opencode/skills"]
   },
 
   // Reference the deterministic scripts as context for agents.
@@ -37,8 +39,10 @@
   },
 
   // Agents live in agents/ as markdown scaffolds. opencode does not
-  // auto-load from a custom path, so to activate them copy into
-  // .opencode/agents/ (see README). Example inline definition:
+  // auto-load from a custom path; install.sh copies them into
+  // .opencode/agents/ where they are discovered automatically.
+
+  // Example inline agent definition (alternative to files in .opencode/agents/):
   // "agent": {
   //   "bill-reader": {
   //     "description": "Reads raw bills into bill/v1 JSON.",
