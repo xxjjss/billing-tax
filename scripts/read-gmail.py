@@ -26,8 +26,20 @@ def load_shared_module():
 shared = load_shared_module()
 logger = get_logger("gmail")
 
+# Gmail filters with "Skip the Inbox" auto-archive mail into labels/category
+# tabs (e.g. 购物/Purchases), so it never lives in INBOX. IMAP does not expose
+# every category tab as a folder on every account, so search "[Gmail]/All Mail"
+# which contains everything (INBOX + archived + labelled) except Spam/Trash.
+DEFAULT_FOLDERS = ["[Gmail]/All Mail"]
 
-def run(email_address, date_text, token_env="GMAIL_APP_PASSWORD", print_log=False):
+
+def run(
+    email_address,
+    date_text,
+    token_env="GMAIL_APP_PASSWORD",
+    print_log=False,
+    folders=None,
+):
     if print_log:
         shared.enable_terminal_logging(logger)
     try:
@@ -39,6 +51,7 @@ def run(email_address, date_text, token_env="GMAIL_APP_PASSWORD", print_log=Fals
             token_env,
             logger,
             "Gmail",
+            folders=folders,
         )
         if result["result"] < 0:
             logger.error(result["message"])
@@ -62,6 +75,13 @@ def main():
         help="存放 Gmail App Password 的环境变量名，默认 GMAIL_APP_PASSWORD",
     )
     parser.add_argument(
+        "-f",
+        "--folder",
+        action="append",
+        dest="folders",
+        help="额外搜索的 IMAP 文件夹，可重复；默认搜索 INBOX 及 Gmail 分类标签",
+    )
+    parser.add_argument(
         "-p",
         "--print",
         action="store_true",
@@ -69,7 +89,8 @@ def main():
         help="同时将日志输出到终端",
     )
     args = parser.parse_args()
-    return run(args.email_address, args.date, args.token_env, args.print_log)
+    folders = args.folders if args.folders else DEFAULT_FOLDERS
+    return run(args.email_address, args.date, args.token_env, args.print_log, folders)
 
 
 if __name__ == "__main__":

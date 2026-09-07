@@ -35,7 +35,7 @@ from logging_helper import get_logger
 logger = get_logger("process-email")
 
 READER_BY_TYPE = {"gmail": "read-gmail.py", "yahoo": "read-yahoo.py"}
-#PARSE_MODEL = "google/gemini-flash-latest"
+PARSE_MODEL = "deepseek/deepseek-v4-flash"
 
 
 def reader_script(account_type):
@@ -92,8 +92,8 @@ def parse_email_headless(email_path, output_dir):
     # --format json 让 stdout 输出结构化事件，便于解析与落日志。
     cwd = SCRIPT_DIR.parent
     proc = subprocess.run(
-        #[opencode, "run", "--model", PARSE_MODEL, "--auto", "--format", "json", prompt],
-        [opencode, "run", "--auto", "--format", "json", prompt],
+        [opencode, "run", "--model", PARSE_MODEL, "--auto", "--format", "json", prompt],
+        #[opencode, "run", "--auto", "--format", "json", prompt],
         capture_output=True,
         text=True,
         cwd=cwd,

@@ -121,9 +121,127 @@ def unique_path(directory, sender, subject):
     return directory / f"{base}.json"
 
 
-def read_day(email_address, target_date, imap_host, token_env_name, logger, provider_name):
+def quote_mailbox(name):
+    """Quote an IMAP mailbox name when it contains atom-special characters."""
+    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def decode_modified_utf7(value):
+    """Decode an IMAP modified-UTF-7 mailbox name (RFC 3501 5.1.3)."""
+    out = []
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch != "&":
+            out.append(ch)
+            i += 1
+            continue
+        j = value.find("-", i + 1)
+        if j == -1:
+            out.append(value[i:])
+            break
+        payload = value[i + 1 : j]
+        if payload == "":
+            out.append("&")
+        else:
+            # Modified base64: ',' stands in for standard '/'.
+            padded = payload + "=" * (-len(payload) % 4)
+            b64 = padded.replace(",", "/")
+            raw = __import__("base64").b64decode(b64)
+            text = raw.decode("utf-16-be", errors="replace")
+            out.append(text)
+        i = j + 1
+    return "".join(out)
+
+
+def list_mailboxes(connection, logger, provider_name):
+    """Return list of (decoded_name, raw_wire_name, flags_set) for mailboxes."""
+    status, data = connection.list()
+    if status != "OK":
+        logger.info("%s list 失败，仅使用给定文件夹", provider_name)
+        return []
+    mailboxes = []
+    for item in data or []:
+        line = item.decode("utf-8", errors="replace") if isinstance(item, bytes) else str(item)
+        flags, _, raw = line.partition(' "/" ')
+        if not raw:
+            flags, _, raw = line.partition(' "/"')
+        raw = raw.strip().strip('"')
+        if not raw or "\\Noselect" in flags:
+            continue
+        flag_set = {f.strip().lower() for f in flags.strip("()").split()}
+        mailboxes.append((decode_modified_utf7(raw), raw, flag_set))
+    return mailboxes
+
+
+def canonical_mailbox(name):
+    """Map well-known decoded Gmail folder names back to stable aliases."""
+    if name.lower().startswith("[gmail]/"):
+        label = name.split("/", 1)[1]
+        table = {
+            "所有邮件": "[Gmail]/All Mail",
+            "全部邮件": "[Gmail]/All Mail",
+            "已删除邮件": "[Gmail]/Trash",
+            "垃圾邮件": "[Gmail]/Spam",
+            "已发邮件": "[Gmail]/Sent Mail",
+            "草稿": "[Gmail]/Drafts",
+            "已加星标": "[Gmail]/Starred",
+            "重要": "[Gmail]/Important",
+        }
+        return table.get(label, name)
+    return name
+
+
+def resolve_folder(connection, folder, mailboxes, logger):
+    """Return the wire mailbox name to SELECT, resolving decoded/flag aliases.
+
+    `folder` may be a decoded name like "[Gmail]/All Mail" while the wire name
+    is modified-UTF-7 encoded; match by decoded name or by the mailbox's flags
+    (e.g. the \\All mailbox) so locale (中文/English UI) does not matter.
+    """
+    if folder == "INBOX":
+        return folder
+    mailboxes = mailboxes or []
+    for decoded, raw, flags in mailboxes:
+        if canonical_mailbox(decoded) == folder:
+            return raw
+    # Fall back to well-known system folders by their IMAP flag.
+    wanted = {"\\all": "[Gmail]/All Mail", "\\sent": "[Gmail]/Sent Mail",
+              "\\trash": "[Gmail]/Trash", "\\drafts": "[Gmail]/Drafts",
+              "\\junk": "[Gmail]/Spam", "\\important": "[Gmail]/Important",
+              "\\flagged": "[Gmail]/Starred"}
+    for decoded, raw, flags in mailboxes:
+        for flag, canonical in wanted.items():
+            if flag in flags and canonical == folder:
+                return raw
+    status, _ = connection.select(quote_mailbox(folder), readonly=True)
+    if status == "OK":
+        return folder
+    logger.info("跳过不可用的邮箱文件夹: %s", folder)
+    return None
+
+
+def read_day(
+    email_address,
+    target_date,
+    imap_host,
+    token_env_name,
+    logger,
+    provider_name,
+    folders=None,
+):
+    """Download messages from one day, searching one or more IMAP folders.
+
+    `folders` defaults to INBOX. Gmail filters with "Skip the Inbox" keep
+    messages out of INBOX (e.g. auto-archived to a category such as
+    "[Gmail]/Purchases" / 购物), so callers can pass extra mailboxes. Results
+    are deduplicated by Message-ID across folders.
+    """
     date_text = target_date.isoformat()
+    folders = list(folders or ["INBOX"])
     emails = []
+    seen_message_ids = set()
     connection = None
     try:
         token = resolve_token(token_env_name)
@@ -138,36 +256,63 @@ def read_day(email_address, target_date, imap_host, token_env_name, logger, prov
         output_dir.mkdir(parents=True, exist_ok=True)
         connection = imaplib.IMAP4_SSL(imap_host)
         connection.login(email_address, token)
-        status, _ = connection.select("INBOX", readonly=True)
-        if status != "OK":
-            raise RuntimeError(f"无法读取 {provider_name} INBOX")
-
+        # Folder discovery/decoding only matters when a caller asks for
+        # mailboxes beyond INBOX (currently only Gmail's All Mail). Providers
+        # that stick to INBOX keep the plain single-folder path.
+        mailboxes = []
+        if any(folder != "INBOX" for folder in folders):
+            mailboxes = list_mailboxes(connection, logger, provider_name)
         imap_date = target_date.strftime("%d-%b-%Y")
-        status, data = connection.uid("search", None, f"ON {imap_date}")
-        if status != "OK":
-            raise RuntimeError(f"搜索邮件失败: {data!r}")
-
-        message_uids = data[0].split() if data and data[0] else []
-        logger.info("找到 %d 封邮件，日期: %s", len(message_uids), target_date.isoformat())
-        for message_uid in message_uids:
-            status, fetch_data = connection.uid("fetch", message_uid, "(RFC822)")
+        for folder in folders:
+            wire = resolve_folder(connection, folder, mailboxes, logger)
+            if wire is None:
+                continue
+            status, _ = connection.select(quote_mailbox(wire), readonly=True)
             if status != "OK":
-                raise RuntimeError(f"读取 UID {message_uid.decode(errors='replace')} 失败")
-            raw_message = next(
-                (item[1] for item in fetch_data if isinstance(item, tuple) and len(item) > 1),
-                None,
+                logger.info("跳过不可用的邮箱文件夹: %s", folder)
+                continue
+
+            status, data = connection.uid("search", None, f"ON {imap_date}")
+            if status != "OK":
+                raise RuntimeError(f"搜索邮件失败 ({folder}): {data!r}")
+
+            message_uids = data[0].split() if data and data[0] else []
+            logger.info(
+                "%s 找到 %d 封邮件，日期: %s",
+                folder,
+                len(message_uids),
+                target_date.isoformat(),
             )
-            if not raw_message:
-                raise RuntimeError(
-                    f"UID {message_uid.decode(errors='replace')} 没有 RFC822 数据"
+            for message_uid in message_uids:
+                status, fetch_data = connection.uid("fetch", message_uid, "(RFC822)")
+                if status != "OK":
+                    raise RuntimeError(
+                        f"读取 UID {message_uid.decode(errors='replace')} 失败 ({folder})"
+                    )
+                raw_message = next(
+                    (item[1] for item in fetch_data if isinstance(item, tuple) and len(item) > 1),
+                    None,
                 )
-            message = email.message_from_bytes(raw_message)
-            record = extract_message(message, raw_message)
-            path = unique_path(output_dir, record["sender"], record["subject"])
-            path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            path = path.resolve()
-            emails.append(str(path))
-            logger.info("已保存: %s", path)
+                if not raw_message:
+                    raise RuntimeError(
+                        f"UID {message_uid.decode(errors='replace')} 没有 RFC822 数据 ({folder})"
+                    )
+                message = email.message_from_bytes(raw_message)
+                record = extract_message(message, raw_message)
+                message_id = record["message_id"]
+                if message_id:
+                    if message_id in seen_message_ids:
+                        logger.info("跳过重复邮件 (Message-ID 已存在): %s", message_id)
+                        continue
+                    seen_message_ids.add(message_id)
+                path = unique_path(output_dir, record["sender"], record["subject"])
+                path.write_text(
+                    json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                path = path.resolve()
+                emails.append(str(path))
+                logger.info("已保存: %s", path)
         return {
             "result": len(emails),
             "message": f"Downloaded {len(emails)} email on date {date_text}",
