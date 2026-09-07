@@ -122,18 +122,21 @@ def unique_path(directory, sender, subject):
 
 
 def read_day(email_address, target_date, imap_host, token_env_name, logger, provider_name):
-    token = resolve_token(token_env_name)
-    if not token:
-        raise RuntimeError(
-            f"未找到 {email_address} 的 {provider_name} token 环境变量: {token_env_name}"
-        )
-
-    logger.info("Reading %s on date %s", email_address, target_date.isoformat())
-
-    output_dir = OUTPUT_ROOT / f"{email_address}-{target_date.isoformat()}"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    connection = imaplib.IMAP4_SSL(imap_host)
+    date_text = target_date.isoformat()
+    emails = []
+    connection = None
     try:
+        token = resolve_token(token_env_name)
+        if not token:
+            raise RuntimeError(
+                f"未找到 {email_address} 的 {provider_name} token 环境变量: {token_env_name}"
+            )
+
+        logger.info("Reading %s on date %s", email_address, date_text)
+
+        output_dir = (OUTPUT_ROOT / f"{email_address}-{date_text}").resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        connection = imaplib.IMAP4_SSL(imap_host)
         connection.login(email_address, token)
         status, _ = connection.select("INBOX", readonly=True)
         if status != "OK":
@@ -146,29 +149,45 @@ def read_day(email_address, target_date, imap_host, token_env_name, logger, prov
 
         message_uids = data[0].split() if data and data[0] else []
         logger.info("找到 %d 封邮件，日期: %s", len(message_uids), target_date.isoformat())
-        saved = 0
         for message_uid in message_uids:
             status, fetch_data = connection.uid("fetch", message_uid, "(RFC822)")
             if status != "OK":
-                logger.warning("读取 UID %s 失败", message_uid.decode(errors="replace"))
-                continue
+                raise RuntimeError(f"读取 UID {message_uid.decode(errors='replace')} 失败")
             raw_message = next(
                 (item[1] for item in fetch_data if isinstance(item, tuple) and len(item) > 1),
                 None,
             )
             if not raw_message:
-                logger.warning("UID %s 没有 RFC822 数据", message_uid.decode(errors="replace"))
-                continue
+                raise RuntimeError(
+                    f"UID {message_uid.decode(errors='replace')} 没有 RFC822 数据"
+                )
             message = email.message_from_bytes(raw_message)
             record = extract_message(message, raw_message)
             path = unique_path(output_dir, record["sender"], record["subject"])
             path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            saved += 1
+            path = path.resolve()
+            emails.append(str(path))
             logger.info("已保存: %s", path)
-        return saved
+        return {
+            "result": len(emails),
+            "message": f"Downloaded {len(emails)} email on date {date_text}",
+            "emails": emails,
+        }
+    except Exception as error:
+        message = str(error) or error.__class__.__name__
+        logger.error("下载 %s 邮件失败: %s", provider_name, message)
+        return {
+            "result": -1,
+            "message": message,
+            "emails": emails,
+        }
     finally:
-        try:
-            connection.close()
-        except imaplib.IMAP4.error:
-            pass
-        connection.logout()
+        if connection is not None:
+            try:
+                connection.close()
+            except imaplib.IMAP4.error:
+                pass
+            try:
+                connection.logout()
+            except imaplib.IMAP4.error:
+                pass

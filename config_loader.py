@@ -40,26 +40,47 @@ def config_file() -> Path:
 
 
 def _parse_yaml(path):
-    """Minimal YAML-subset parser: flat keys, indented blocks, quotes, comments."""
+    """Minimal YAML-subset parser with nested mappings and mapping lists."""
     root = {"": {}}  # sentinel level for the top-level mapping
     stack = [(-1, root[""])]
+    lines = list(open(path, "r", encoding="utf-8"))
 
-    for raw in open(path, "r", encoding="utf-8"):
+    for index, raw in enumerate(lines):
         stripped = raw.strip()
-        if not stripped or stripped.startswith("#") or ":" not in stripped:
+        if not stripped or stripped.startswith("#"):
             continue
 
         indent = len(raw) - len(raw.lstrip(" "))
-        key, _, value = stripped.partition(":")
-        key = key.strip()
-        value = value.split("#", 1)[0].strip().strip("\"'").strip()
 
         while len(stack) > 1 and indent <= stack[-1][0]:
             stack.pop()
         scope = stack[-1][1]
 
+        if stripped.startswith("- "):
+            if not isinstance(scope, list):
+                continue
+            item = {}
+            scope.append(item)
+            stack.append((indent, item))
+            scope = item
+            stripped = stripped[2:].strip()
+        if ":" not in stripped:
+            continue
+
+        key, _, value = stripped.partition(":")
+        key = key.strip()
+        value = value.split("#", 1)[0].strip().strip("\"'").strip()
+
         if value == "":
             nested = {}
+            for next_line in lines[index + 1 :]:
+                next_stripped = next_line.strip()
+                if not next_stripped or next_stripped.startswith("#"):
+                    continue
+                next_indent = len(next_line) - len(next_line.lstrip(" "))
+                if next_indent > indent and next_stripped.startswith("- "):
+                    nested = []
+                break
             scope[key] = nested
             stack.append((indent, nested))
         else:
@@ -71,6 +92,8 @@ def _parse_yaml(path):
 def _expand_home(value):
     if isinstance(value, dict):
         return {k: _expand_home(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_home(item) for item in value]
     if isinstance(value, str) and (value == "~" or value.startswith("~/")):
         return str(Path(value).expanduser())
     return value
@@ -90,6 +113,8 @@ def _interpolate(value, cfg):
 
     if isinstance(value, dict):
         return {k: _interpolate(v, cfg) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_interpolate(item, cfg) for item in value]
     if isinstance(value, str) and _INTERPOLATION.search(value):
         return _INTERPOLATION.sub(resolve, value)
     return value

@@ -3,6 +3,7 @@
 
 import argparse
 import importlib.util
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,30 @@ shared = load_shared_module()
 logger = get_logger("yahoo")
 
 
+def run(email_address, date_text, token_env="YAHOO_MAIL_TOKEN", print_log=False):
+    if print_log:
+        shared.enable_terminal_logging(logger)
+    try:
+        target_date = datetime.strptime(date_text, "%Y-%m-%d").date()
+        result = shared.read_day(
+            email_address,
+            target_date,
+            "imap.mail.yahoo.com",
+            token_env,
+            logger,
+            "Yahoo",
+        )
+        if result["result"] < 0:
+            logger.error(result["message"])
+        else:
+            logger.info(result["message"])
+        return result
+    except (ValueError, RuntimeError, shared.imaplib.IMAP4.error, OSError) as error:
+        message = f"读取 Yahoo 邮件失败: {error}"
+        logger.error(message)
+        return {"result": -1, "message": message, "emails": []}
+
+
 def main():
     parser = argparse.ArgumentParser(description="按日期下载 Yahoo 邮件为 JSON")
     parser.add_argument("email_address")
@@ -44,23 +69,10 @@ def main():
         help="同时将日志输出到终端",
     )
     args = parser.parse_args()
-    if args.print_log:
-        shared.enable_terminal_logging(logger)
-    try:
-        target_date = datetime.strptime(args.date, "%Y-%m-%d").date()
-        saved = shared.read_day(
-            args.email_address,
-            target_date,
-            "imap.mail.yahoo.com",
-            args.token_env,
-            logger,
-            "Yahoo",
-        )
-        logger.info("完成，共保存 %d 封邮件", saved)
-    except (ValueError, RuntimeError, shared.imaplib.IMAP4.error, OSError) as error:
-        logger.error("读取 Yahoo 邮件失败: %s", error)
-        sys.exit(1)
+    return run(args.email_address, args.date, args.token_env, args.print_log)
 
 
 if __name__ == "__main__":
-    main()
+    result = main()
+    print(json.dumps(result, ensure_ascii=False))
+    sys.exit(1 if result["result"] < 0 else 0)

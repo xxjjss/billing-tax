@@ -25,6 +25,17 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 
 ## Mode A - 工作模式
 
+### Step 0. 检查是否已处理
+
+1. 将 `<input-email.json>` 转换为规范化全路径。
+2. 如果 `<output-path>/billing-tax.csv` 或 `<output-path>/income.csv` 存在，读取
+   CSV 的 `source` 列，精确匹配该 JSON 文件的规范化全路径。
+3. 如果任一 CSV 已有匹配记录：
+   - 写日志：`文件已处理，跳过: <input-email.json 全路径>`；
+   - 提醒用户：`<input-email.json>` 已经处理过；如需重新处理，请先从对应 CSV
+     删除该文件的记录行，然后再次执行；
+   - 立即结束，不执行后续步骤。
+
 ### Step 1. 开始处理
 
 1. 确认 `<input-email.json>` 存在，且是合法 email JSON（有 `date`、`sender`、

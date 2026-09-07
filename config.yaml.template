@@ -1,13 +1,30 @@
+# 应用安装目录；支持使用 ~ 表示用户主目录。
 app-folder: ~/billing-tax
 
-logging: 
+# 日志配置。
+logging:
+    # 日志根目录，每个 logger 写入一个独立的 .log 文件。
     dir: "{app-folder}/.log"
+    # 单个日志文件达到此大小后轮转，支持 B、K、M、G 等单位。
     maxBytes: 1M
+    # 保留的历史日志文件数量。
     backupCount: 10
+    # 日志文件编码。
     encoding: "utf-8"
 
+# 邮件附件解码后的输出目录。
 decode-attachment:
     outPath: "{app-folder}/out/attachments"
 
+# 邮件读取配置。
 email:
+    # 邮件下载结果的输出目录。
     outPath: "{app-folder}/email"
+    # 邮箱账号列表；token 填写环境变量名，不要填写实际密码。
+    emails:
+        # 邮箱地址。
+        - address: "xxjjss@gmail.com"
+          # 邮箱服务类型，目前支持 gmail 和 Yahoo mail 等 provider 类型。
+          type: "gmail"
+          # 保存邮箱凭据的环境变量名。
+          token: "GMAIL_APP_PASSWORD"
