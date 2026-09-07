@@ -35,7 +35,7 @@ from logging_helper import get_logger
 logger = get_logger("process-email")
 
 READER_BY_TYPE = {"gmail": "read-gmail.py", "yahoo": "read-yahoo.py"}
-PARSE_MODEL = "deepseek/deepseek-v4-flash"
+#PARSE_MODEL = "deepseek/deepseek-v4-flash"
 
 
 def reader_script(account_type):
@@ -91,9 +91,13 @@ def parse_email_headless(email_path, output_dir):
     # --auto 批准未显式拒绝的权限，避免 headless 下 "ask" 类权限卡死；
     # --format json 让 stdout 输出结构化事件，便于解析与落日志。
     cwd = SCRIPT_DIR.parent
+    command = [opencode, "run"]
+    parse_model = globals().get("PARSE_MODEL")
+    if parse_model:
+        command += ["--model", parse_model]
+    command += ["--auto", "--format", "json", prompt]
     proc = subprocess.run(
-        [opencode, "run", "--model", PARSE_MODEL, "--auto", "--format", "json", prompt],
-        #[opencode, "run", "--auto", "--format", "json", prompt],
+        command,
         capture_output=True,
         text=True,
         cwd=cwd,

@@ -80,6 +80,67 @@ fi
 echo "==> 复制脚本到 $BIN_DIR"
 cp "$REPO_DIR"/scripts/*.py "$BIN_DIR"/
 cp -R "$REPO_DIR/scripts/schemas" "$BIN_DIR/schemas" 2>/dev/null || true
+cp "$REPO_DIR/scripts/start-processing-email" "$BIN_DIR/start-processing-email"
+chmod +x "$BIN_DIR/start-processing-email"
+if [[ ! -f "$BIN_DIR/processing-email.date" ]]; then
+  cp "$REPO_DIR/scripts/processing-email.date" "$BIN_DIR/processing-email.date"
+  echo "  已创建 processing-email.date"
+fi
+
+JOB_SCHEDULER_SOURCE="$REPO_DIR/scripts/job-scheduler/job-scheduler.py"
+cp "$JOB_SCHEDULER_SOURCE" "$BIN_DIR/job-scheduler.py"
+cp "$JOB_SCHEDULER_SOURCE" "$BIN_DIR/job-schduller.py"
+chmod +x "$BIN_DIR/job-scheduler.py" "$BIN_DIR/job-schduller.py"
+ln -sf job-schduller.py "$BIN_DIR/job-schduller"
+echo "  已安装 job-schduller 命令"
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  LAUNCHD_LABEL="com.billing-tax.job-scheduler"
+  LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
+  LAUNCHD_PLIST="$LAUNCH_AGENTS_DIR/$LAUNCHD_LABEL.plist"
+  LAUNCHD_DOMAIN="gui/$(id -u)"
+  JOB_SCHEDULER_PYTHON="$HOME/.venv/bin/python"
+  if [[ ! -x "$JOB_SCHEDULER_PYTHON" ]]; then
+    JOB_SCHEDULER_PYTHON="$(command -v python3)"
+  fi
+  mkdir -p "$LAUNCH_AGENTS_DIR"
+  cat > "$LAUNCHD_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LAUNCHD_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$JOB_SCHEDULER_PYTHON</string>
+    <string>$BIN_DIR/job-schduller.py</string>
+    <string>run</string>
+    <string>--foreground</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>$APP_FOLDER</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+EOF
+  launchctl bootout "$LAUNCHD_DOMAIN/$LAUNCHD_LABEL" 2>/dev/null || true
+  OLD_SCHEDULER_PATTERN="$BIN_DIR/job-schduller.py run --foreground"
+  if pgrep -f "$OLD_SCHEDULER_PATTERN" >/dev/null 2>&1; then
+    echo "  正在停止已有 job-scheduler 实例"
+    pkill -TERM -f "$OLD_SCHEDULER_PATTERN" 2>/dev/null || true
+    for _ in {1..20}; do
+      pgrep -f "$OLD_SCHEDULER_PATTERN" >/dev/null 2>&1 || break
+      sleep 0.25
+    done
+    pkill -KILL -f "$OLD_SCHEDULER_PATTERN" 2>/dev/null || true
+  fi
+  launchctl bootstrap "$LAUNCHD_DOMAIN" "$LAUNCHD_PLIST"
+  echo "  已注册 LaunchAgent: $LAUNCHD_LABEL"
+fi
 
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) echo "  PATH 已包含 $BIN_DIR";;
