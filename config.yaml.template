@@ -1,6 +1,9 @@
 # 应用安装目录；支持使用 ~ 表示用户主目录。
 app-folder: ~/billing-tax
 
+# 解析结果输出根目录；process-email 会按年份再分一层子目录（{output-folder}/<year>）。
+output-folder: "{app-folder}/out"
+
 # 日志配置。
 logging:
     # 日志根目录，每个 logger 写入一个独立的 .log 文件。

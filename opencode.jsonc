@@ -28,6 +28,12 @@
 
   // Permissions: keep destructive shell usage explicit.
   "permission": {
+    // App-folder lives outside this repo; skill agents read/write
+    // ~/billing-tax/email, ~/billing-tax/out, and logs. Allow it explicitly
+    // so them work without requiring interactive approval for every path.
+    "external_directory": {
+      "~/billing-tax/**": "allow"
+    },
     "bash": {
       "*": "ask",
       "python3 scripts/*": "allow",

@@ -22,15 +22,17 @@ required:
 properties:
   charge_type:
     type: string
-    description: 收费类型。消费归属的三大类之一。
+    description: 收费类型。消费归属的四大类之一。
     enum:
       - 房产
       - 购物
       - 旅行
+      - 医疗
     examples:
       - 购房/租房相关的账单或消费
       - 日常购物
       - 出行旅行
+      - 医疗服务或药品
   charge_subtype:
     type: string
     minLength: 1
