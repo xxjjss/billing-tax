@@ -50,6 +50,7 @@ properties:
       - 建材
       - 维修
       - 花园维护
+      - 出租
       # 购物
       - 餐馆（WA州内）
       - 食品
@@ -77,11 +78,14 @@ properties:
       - 机票
   amount:
     type: number
-    minimum: 0
-    description: 金额，单位为美元（USD），可以为 0。
+    minimum: -1000000000
+    description: >-
+      金额，单位为美元（USD）。支取类为正数；退货/退款等按账单记负值
+      （如退款 -12.99）。
     examples:
       - 12.99
       - 0
+      - -12.99
   other_cost:
     type: string
     description: >-
@@ -129,6 +133,21 @@ properties:
     examples:
       - 不锈钢炒锅，32cm
       - 电费，覆盖 2026-08-01 至 2026-08-31
+  source:
+    type: string
+    description: >-
+      当前 receipt 的来源（可选）。可以是邮件 JSON/EML 文件路径，也可以是
+      PDF 或其他原始账单文件的路径。
+    examples:
+      - /Users/xxjjss/billing-tax/email/xxjjss@gmail.com-2026-08-15/no-reply@koreanair.com-flight.json
+      - /Users/xxjjss/billing-tax/out/attachments/xxjjss@gmail.com-2026-08-15_receipt.pdf
+  attachments:
+    type: string
+    description: >-
+      相关附件的文件路径（可选）。可为图片或 PDF 文档（如行程单、发票、
+      收据扫描件等）。多个路径时可用换行或分号分隔。
+    examples:
+      - /Users/xxjjss/billing-tax/out/attachments/xxjjss@gmail.com-2026-08-15_receipt.pdf
 allOf:
   # 收费子类必须与收费类型匹配；无法归类一律填“其他”
   - if:
@@ -150,6 +169,7 @@ allOf:
             - 建材
             - 维修
             - 花园维护
+            - 出租
             - 其他
   - if:
       properties:
@@ -202,6 +222,7 @@ examples:
     merchant: Alaska Airlines
     order_date: "2026-09-01"
     settle_date: "2026-12-24"
+    attachments: /Users/xxjjss/billing-tax/out/attachments/xxjjss@gmail.com-2026-08-15_receipt.pdf
     note: SEA -> SFO，2026-12-24 首飞
   - charge_type: 房产
     charge_subtype: 电
