@@ -1,0 +1,92 @@
+{
+  "weights": {
+    "sender": 5.0,
+    "subject_phrase": 2.0,
+    "subject_word": 1.0,
+    "body_phrase": 1.0,
+    "body_word": 0.3
+  },
+  "min_score": 2.5,
+  "min_words": 3,
+  "personal_domains": [
+    "gmail.com", "yahoo.com", "yahoo.ca", "hotmail.com", "outlook.com",
+    "icloud.com", "aol.com", "qq.com", "163.com", "protonmail.com",
+    "xt.local"
+  ],
+  "veto_marketing": [
+    "% off", "off that dream", "sale", "reward", "promo", "promo rate",
+    "earn", "earn more", "selected!", "activate", "could be your", "offer",
+    "offers", "deals on", "newsletter", "check out the latest", "saved sellers",
+    "sign-up completion", "verification code", "complete your profile",
+    "training camp", "训练营", "讲座", "公开课", "求职"
+  ],
+  "classes": {
+    "水电煤账单": {
+      "senders": [
+        "pse.com",
+        "pugetsoundenergy",
+        "myspwater.org",
+        "spwater.org",
+        "sammamish plateau water",
+        "recology.com",
+        "republicservices.com",
+        "city light"
+      ],
+      "senders_require": {},
+      "subject_phrases": [
+        "energy bill", "water bill", "gas bill", "utility bill",
+        "electric bill", "bill is ready", "amount due", "payment confirmation",
+        "due on the", "payment is due", "账户金额", "账单"
+      ],
+      "subject_words": ["electric", "electricity", "energy", "utility", "water", "sewer", "garbage", "gas", "kwh", "bill", "usage"],
+      "body_phrases": [
+        "energy bill", "water bill", "gas bill", "utility bill",
+        "electric bill", "bill is ready to view", "amount due", "due on the",
+        "payment is due", "used to determine", "account number"
+      ],
+      "body_words": ["energy", "utility", "kwh", "sewer", "garbage", "electricity"]
+    },
+    "普通账单": {
+      "senders": [
+        "amazon.com",
+        "swedish.org",
+        "koreanair.com",
+        "provident.com",
+        "booking.com",
+        "choicehotels.com",
+        "chase.com",
+        "usbank.com",
+        "citi.com",
+        "citicards"
+      ],
+      "senders_require": {
+        "amazon.com": ["grand total", "ordered:", "invoice", "receipt"],
+        "swedish.org": ["bill", "statement", "payment"],
+        "koreanair.com": ["行程单", "收据", "发票", "电子机票", "itinerary", "receipt"],
+        "provident.com": ["statement", "loan payment", "tax & interest"],
+        "booking.com": ["confirmed", "confirmation", "flight booking", "booking details", "invoice", "receipt", "itinerary"],
+        "choicehotels.com": ["confirmation", "receipt", "itinerary"],
+        "chase.com": ["you sent $", "payment is complete"],
+        "usbank.com": ["payment is complete"],
+        "citi.com": ["statement", "bill"],
+        "citicards": ["statement", "bill"]
+      },
+      "subject_phrases": [
+        "grand total", "order #", "ordered:", "invoice", "receipt",
+        "itinerary", "flight booking confirmed", "booking confirmed",
+        "reservation confirmation", "行程单", "收据", "发票", "电子机票",
+        "您的账单", "tax & interest statement", "loan payment notification",
+        "payment is complete", "you sent $", "账单已就绪"
+      ],
+      "subject_words": ["invoice", "receipt", "itinerary", "order", "bill", "payment", "amount"],
+      "body_phrases": [
+        "grand total", "order #", "invoice", "receipt", "itinerary",
+        "行程单", "收据", "发票", "电子机票", "flight booking confirmed",
+        "booking confirmed", "reservation confirmation", "amount due",
+        "payment due", "total amount", "your bill is ready",
+        "this is your invoice"
+      ],
+      "body_words": ["invoice", "receipt", "bill", "due"]
+    }
+  }
+}

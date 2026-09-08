@@ -92,14 +92,28 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 ### Step 4. 提取字段并写入 billing-tax.csv
 
 1. 一条邮件可能对应多笔记录（多张行程单、多张发票），每笔一行；
-2. `<output-path>/billing-tax.csv` 不存在时先创建并写表头，存在则追加。
-   表头固定为：
+2. 表头固定为：
 
    ```csv
    charge_type,charge_subtype,amount,merchant,order_date,settle_date,other_cost,address,source,attachments,note
    ```
 
-3. 字段规则（对齐 `schema/receipt.schema.yaml`）：
+3. **必须用 `append-csv` 进程安全地追加每一行**（文件不存在会自动先写表头）：
+
+   ```bash
+   python3 scripts/append-csv.py <output-path>/billing-tax.csv \
+     <charge_type> <charge_subtype> <amount> <merchant> <order_date> \
+     <settle_date> <other_cost> <address> <source> <attachments> <note>
+   ```
+
+   字段值按表头顺序用空格分隔；含空格的值请放在引号中。脚本会自动做 CSV 转义，
+   并对已存在的相同 `source` 跳过（返回 2 并打印 `already exists, skipped`）。
+
+4. **严禁**对 `<output-path>/billing-tax.csv` 使用 write / edit 工具、`cat >
+   file` 或整文件重写——那会覆盖其他进程已写入的行。追加只准走上面的
+   `append-csv` 脚本。
+
+5. 字段规则（对齐 `schema/receipt.schema.yaml`）：
    - `charge_type` / `charge_subtype` 取 schema 枚举值，无法归类填 `其他`；
    - `amount` 为数字；**退货/退款按账单记账，金额记为负值**
      （如网购退货、退款明细），并在 `note` 中注明是退款及原因、关联订单号；
@@ -109,7 +123,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
    - `settle_date` 按 schema 规则（网购=送达日、机票=首飞日、酒店=check-in、
      utility=due date）推断，推断不出则留空；
    - 缺失字段留空。
-4. 写日志：`写csv成功: {行数} 行 -> <output-path>/billing-tax.csv`
+6. 写日志：`写csv成功: {行数} 行 -> <output-path>/billing-tax.csv`
 
 ### Step 5. 判断为收入打款通知时 - 解码并写入 income.csv
 
@@ -128,14 +142,27 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 ### Step 6. 提取字段并写入 income.csv
 
 1. 一条邮件可能对应多笔收入（多笔订单/多笔到账），每笔一行；
-2. `<output-path>/income.csv` 不存在时先创建并写表头，存在则追加。
-   表头与 `billing-tax.csv` 一致：
+2. 表头与 `billing-tax.csv` 一致：
 
    ```csv
    charge_type,charge_subtype,amount,merchant,order_date,settle_date,other_cost,address,source,attachments,note
    ```
 
-3. 字段规则（对齐 `schema/receipt.schema.yaml`，语义按收入理解）：
+3. **必须用 `append-csv` 进程安全地追加每一行**（文件不存在会自动先写表头）：
+
+   ```bash
+   python3 scripts/append-csv.py <output-path>/income.csv \
+     <charge_type> <charge_subtype> <amount> <merchant> <order_date> \
+     <settle_date> <other_cost> <address> <source> <attachments> <note>
+   ```
+
+   规则同 Step 4：字段按表头顺序、含空格加引号、脚本自动转义并跳过相同
+   `source`（返回 2）。
+
+4. **严禁**对 `<output-path>/income.csv` 使用 write / edit 工具、
+   `cat > file` 或整文件重写；追加只准走 `append-csv` 脚本。
+
+5. 字段规则（对齐 `schema/receipt.schema.yaml`，语义按收入理解）：
    - 收入通常不属于 schema 的房产/购物/旅行枚举，`charge_type` / `charge_subtype`
      填 `其他`；若收入本身可归入某枚举（如平台返现、退款之外的补贴），按枚举填；
    - **房产短租收入（如 airbnb 房东到账）归入 `房产` / `出租`**；
@@ -150,7 +177,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
      `billing-tax.csv`（`amount` 为该扣减的负值），当收入净额已被扣减时，
      收入侧记扣减后的净额，扣减明细放入备注；
    - 缺失字段留空。
-4. 写日志：`写csv成功: {行数} 行 -> <output-path>/income.csv`
+6. 写日志：`写csv成功: {行数} 行 -> <output-path>/income.csv`
 
 ---
 
@@ -194,5 +221,6 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 - 写日志统一：`python3 scripts/write-log.py parse-email <message>`
   （若把安装后的 `write-log` 加进了 PATH，可直接 `write-log parse-email <message>`）。
 - 所有问题与经验只写进 `<output-path>` 下的三个文件，不改动源 email JSON。
-- `billing-tax.csv` 与 `income.csv` 使用 UTF-8；如果同时被多个进程写，
-  先在同一进程内按行追加，避免重复表头。
+- `billing-tax.csv` 与 `income.csv` 使用 UTF-8；追加一律通过
+  `scripts/append-csv.py`（内部有 flock 进程锁 + CSV 转义 + 表头自动创建 +
+  相同 `source` 去重），多条流水并行解析也不会丢行或覆盖，且禁止重复表头。

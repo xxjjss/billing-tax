@@ -89,10 +89,9 @@ fi
 
 JOB_SCHEDULER_SOURCE="$REPO_DIR/scripts/job-scheduler/job-scheduler.py"
 cp "$JOB_SCHEDULER_SOURCE" "$BIN_DIR/job-scheduler.py"
-cp "$JOB_SCHEDULER_SOURCE" "$BIN_DIR/job-schduller.py"
-chmod +x "$BIN_DIR/job-scheduler.py" "$BIN_DIR/job-schduller.py"
-ln -sf job-schduller.py "$BIN_DIR/job-schduller"
-echo "  已安装 job-schduller 命令"
+chmod +x "$BIN_DIR/job-scheduler.py"
+ln -sf job-scheduler.py "$BIN_DIR/job-scheduler"
+echo "  已安装 job-scheduler 命令"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   LAUNCHD_LABEL="com.billing-tax.job-scheduler"
@@ -114,7 +113,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   <key>ProgramArguments</key>
   <array>
     <string>$JOB_SCHEDULER_PYTHON</string>
-    <string>$BIN_DIR/job-schduller.py</string>
+    <string>$BIN_DIR/job-scheduler.py</string>
     <string>run</string>
     <string>--foreground</string>
   </array>
@@ -128,7 +127,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 </plist>
 EOF
   launchctl bootout "$LAUNCHD_DOMAIN/$LAUNCHD_LABEL" 2>/dev/null || true
-  OLD_SCHEDULER_PATTERN="$BIN_DIR/job-schduller.py run --foreground"
+  OLD_SCHEDULER_PATTERN="$BIN_DIR/job-scheduler.py run --foreground"
   if pgrep -f "$OLD_SCHEDULER_PATTERN" >/dev/null 2>&1; then
     echo "  正在停止已有 job-scheduler 实例"
     pkill -TERM -f "$OLD_SCHEDULER_PATTERN" 2>/dev/null || true

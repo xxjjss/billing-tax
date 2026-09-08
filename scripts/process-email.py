@@ -35,7 +35,6 @@ from logging_helper import get_logger
 logger = get_logger("process-email")
 
 READER_BY_TYPE = {"gmail": "read-gmail.py", "yahoo": "read-yahoo.py"}
-#PARSE_MODEL = "deepseek/deepseek-v4-flash"
 
 
 def reader_script(account_type):
@@ -82,7 +81,7 @@ def find_opencode():
     raise FileNotFoundError("未找到 opencode 可执行文件")
 
 
-def parse_email_headless(email_path, output_dir):
+def parse_email_headless(email_path, output_dir, model=None):
     """Run one headless `opencode run` prompting the parse-email skill."""
     opencode = find_opencode()
     prompt = f"parse-email {email_path} {output_dir}"
@@ -92,9 +91,9 @@ def parse_email_headless(email_path, output_dir):
     # --format json 让 stdout 输出结构化事件，便于解析与落日志。
     cwd = SCRIPT_DIR.parent
     command = [opencode, "run"]
-    parse_model = globals().get("PARSE_MODEL")
-    if parse_model:
-        command += ["--model", parse_model]
+    if model:
+        command += ["--model", model]
+        logger.info("使用指定模型解析: %s", model)
     command += ["--auto", "--format", "json", prompt]
     proc = subprocess.run(
         command,
@@ -155,7 +154,7 @@ def summarize_records(records):
     return summary
 
 
-def run(date_text, print_log=False, max_workers=None):
+def run(date_text, print_log=False, max_workers=None, model=None):
     """Download for one date, then headlessly parse every email in parallel."""
     try:
         target_date = datetime.strptime(date_text, "%Y-%m-%d").date()
@@ -182,7 +181,10 @@ def run(date_text, print_log=False, max_workers=None):
     logger.info("并行解析 %d 封邮件 -> %s", len(downloaded), output_dir)
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = [pool.submit(parse_email_headless, path, str(output_dir)) for path in downloaded]
+        futures = [
+            pool.submit(parse_email_headless, path, str(output_dir), model)
+            for path in downloaded
+        ]
         for future in concurrent.futures.as_completed(futures):
             results.append(future.result())
 
@@ -219,8 +221,14 @@ def main():
         default=None,
         help="并行解析的进程数，默认 min(邮件数, 4)",
     )
+    parser.add_argument(
+        "-m",
+        "--model",
+        default=None,
+        help="指定解析模型；未提供时使用系统默认模型",
+    )
     args = parser.parse_args()
-    result = run(args.date, args.print_log, args.max_workers)
+    result = run(args.date, args.print_log, args.max_workers, args.model)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["result"] >= 0 else 1
 

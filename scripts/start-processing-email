@@ -23,11 +23,66 @@ TRACKING_FILE = BIN_DIR / "processing-email.date"
 PROCESS_EMAIL = BIN_DIR / "process-email.py"
 TIMEOUT_SECONDS = 60 * 60
 PARSED_MESSAGE = re.compile(r"\bparsed\s+(\d+)/(\d+)\s+emails\b")
+RETRY_MODEL = "deepseek/deepseek-v4-flash"
 
 
 def fail(message):
     print(message, file=sys.stderr)
     return 1
+
+def check_result(returncode, stdout, stderr):
+    if returncode is None:
+        return False, {
+            "result": -1,
+            "message": f"process-email.py 超时（{TIMEOUT_SECONDS} 秒）",
+            "emails": [],
+        }
+
+    try:
+        result = json.loads((stdout or "").strip())
+    except json.JSONDecodeError as error:
+        detail = (stderr or stdout or "").strip()
+        return False, {
+            "result": -1,
+            "message": f"process-email.py 未返回合法 JSON: {error}; {detail}",
+            "emails": [],
+        }
+
+    if not isinstance(result, dict):
+        return False, {
+            "result": -1,
+            "message": "process-email.py 返回的 JSON 不是对象",
+            "emails": [],
+        }
+
+    message = result.get("message")
+    match = PARSED_MESSAGE.search(message) if isinstance(message, str) else None
+    is_succeed = (
+        returncode == 0
+        and result.get("result") == 0
+        and match is not None
+        and match.group(1) == match.group(2)
+    )
+    return is_succeed, result
+
+
+def run_process(date_text, model=None):
+    command = ["python3", str(PROCESS_EMAIL), date_text]
+    if model:
+        command += ["-m", model]
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        return None, None, None
+    return process.returncode, stdout, stderr
 
 
 def main():
@@ -44,32 +99,15 @@ def main():
             "跟踪文件日期保持不变"
         )
 
-    process = subprocess.Popen(
-        ["python3", str(PROCESS_EMAIL), date_text],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.communicate()
-        return fail(f"process-email.py 超时（{TIMEOUT_SECONDS} 秒），已终止进程")
+    returncode, stdout, stderr = run_process(date_text)
+    is_succeed, result= check_result(returncode, stdout, stderr)
+    if not is_succeed:
+         returncode, stdout, stderr = run_process(date_text, RETRY_MODEL)
+         is_succeed, result= check_result(returncode, stdout, stderr)
 
-    try:
-        result = json.loads(stdout.strip())
-    except json.JSONDecodeError as error:
-        detail = (stderr or stdout).strip()
-        return fail(f"process-email.py 未返回合法 JSON: {error}; {detail}")
+    if not is_succeed:
+        return fail(f"邮件处理失败: {json.dumps(result, ensure_ascii=False)}")
 
-    if not isinstance(result, dict):
-        return fail("process-email.py 返回的 JSON 不是对象")
-
-    message = result.get("message")
-    match = PARSED_MESSAGE.search(message) if isinstance(message, str) else None
-    if process.returncode != 0 or result.get("result") != 0 or not match or match.group(1) != match.group(2):
-        return fail(f"邮件处理未完全成功: {json.dumps(result, ensure_ascii=False)}")
 
     next_date = processing_date + timedelta(days=1)
     try:
