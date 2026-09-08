@@ -93,7 +93,6 @@ def parse_email_headless(email_path, output_dir, model=None):
     command = [opencode, "run"]
     if model:
         command += ["--model", model]
-        logger.info("使用指定模型解析: %s", model)
     command += ["--auto", "--format", "json", prompt]
     proc = subprocess.run(
         command,
@@ -158,7 +157,6 @@ def run(date_text, print_log=False, max_workers=None, model=None):
     """Download for one date, then headlessly parse every email in parallel."""
     try:
         target_date = datetime.strptime(date_text, "%Y-%m-%d").date()
-        logger.info("处理日期: %s", target_date)
     except ValueError as error:
         logger.error("日期格式须为 YYYY-MM-DD: %s", date_text)
         return {"result": -1, "message": str(error), "emails": []}
@@ -229,6 +227,7 @@ def main():
         help="指定解析模型；未提供时使用系统默认模型",
     )
     args = parser.parse_args()
+    logger.info("开始使用 [%s] 处理邮件: %s", args.model or "default", args.date)
     result = run(args.date, args.print_log, args.max_workers, args.model)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["result"] >= 0 else 1
