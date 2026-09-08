@@ -158,6 +158,7 @@ def run(date_text, print_log=False, max_workers=None, model=None):
     """Download for one date, then headlessly parse every email in parallel."""
     try:
         target_date = datetime.strptime(date_text, "%Y-%m-%d").date()
+        logger.info("处理日期: %s", target_date)
     except ValueError as error:
         logger.error("日期格式须为 YYYY-MM-DD: %s", date_text)
         return {"result": -1, "message": str(error), "emails": []}
