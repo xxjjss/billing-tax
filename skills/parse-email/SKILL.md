@@ -59,6 +59,9 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 - 正文结构像平台（如 airbnb、银行、paypal 等）给用户打款 / 到账通知；
 - 通常含收款编号、到账日期，金额为正向收入（也可能含退款等扣减项）。
 
+**应跳过（不记入任何 CSV）**：按 Step 1 读取的 `experience.md` 中"跳过"规则判断，
+命中则写日志 `跳过非交易邮件: <input-email.json>` 后立即结束。
+
 **若无法判断**：
 
 1. 仍无法判断 → 在 `<output-path>/questions.md` 追加一个问题

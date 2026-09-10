@@ -13,6 +13,7 @@ Usage:
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from datetime import date, datetime, timedelta
@@ -24,11 +25,38 @@ PROCESS_EMAIL = BIN_DIR / "process-email.py"
 TIMEOUT_SECONDS = 60 * 60
 PARSED_MESSAGE = re.compile(r"\bparsed\s+(\d+)/(\d+)\s+emails\b")
 RETRY_MODEL = "deepseek/deepseek-v4-flash"
+LOCAL_MODEL = "ollama/qwen3.5:9b"
 
 
 def fail(message):
     print(message, file=sys.stderr)
     return 1
+
+
+def model_available(model):
+    """Return whether a locally managed model is available to use."""
+    if not isinstance(model, str) or not model.strip():
+        return False
+
+    provider, separator, model_name = model.partition("/")
+    if provider != "ollama" or not separator or not model_name:
+        return True
+
+    if shutil.which("ollama") is None:
+        return False
+
+    try:
+        result = subprocess.run(
+            ["ollama", "show", model_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
 
 def check_result(returncode, stdout, stderr):
     if returncode is None:
@@ -57,11 +85,17 @@ def check_result(returncode, stdout, stderr):
 
     message = result.get("message")
     match = PARSED_MESSAGE.search(message) if isinstance(message, str) else None
+    is_no_emails = message == "no emails"
     is_succeed = (
         returncode == 0
         and result.get("result") == 0
-        and match is not None
-        and match.group(1) == match.group(2)
+        and (
+            is_no_emails
+            or (
+                match is not None
+                and match.group(1) == match.group(2)
+            )
+        )
     )
     return is_succeed, result
 
@@ -101,9 +135,13 @@ def main():
 
     returncode, stdout, stderr = run_process(date_text)
     is_succeed, result= check_result(returncode, stdout, stderr)
+    if not is_succeed and model_available(LOCAL_MODEL):
+        returncode, stdout, stderr = run_process(date_text, LOCAL_MODEL)
+        is_succeed, result= check_result(returncode, stdout, stderr)
     if not is_succeed:
          returncode, stdout, stderr = run_process(date_text, RETRY_MODEL)
          is_succeed, result= check_result(returncode, stdout, stderr)
+    
 
     if not is_succeed:
         return fail(f"邮件处理失败: {json.dumps(result, ensure_ascii=False)}")
