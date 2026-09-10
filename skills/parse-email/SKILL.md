@@ -82,7 +82,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 ### Step 3. 判断为账单时 - 解码并分析
 
 1. 写日志：`文件判断为账单类型: <input-email.json>`
-2. 解码附件到 `<output-path>/attachments`：
+2. 如有附件，则解码附件到 `<output-path>/attachments`：
 
    ```bash
    python3 scripts/decode-attachment.py <input-email.json> -o <output-path>/attachments
@@ -126,7 +126,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
    - `settle_date` 按 schema 规则（网购=送达日、机票=首飞日、酒店=check-in、
      utility=due date）推断，推断不出则留空；
    - 缺失字段留空。
-6. 写日志：`写csv成功: {行数} 行 -> <output-path>/billing-tax.csv`
+6. 写日志：`写billing-tax.csv成功: {charge_type}/{charge_subtype}:{amount} {merchant}`
 
 ### Step 5. 判断为收入打款通知时 - 解码并写入 income.csv
 
@@ -180,7 +180,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
      `billing-tax.csv`（`amount` 为该扣减的负值），当收入净额已被扣减时，
      收入侧记扣减后的净额，扣减明细放入备注；
    - 缺失字段留空。
-6. 写日志：`写csv成功: {行数} 行 -> <output-path>/income.csv`
+6. 写日志：`写 income.csv 成功: {charge_type}/{charge_subtype}:{amount} {merchant}`
 
 ---
 
