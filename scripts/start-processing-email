@@ -63,8 +63,38 @@ def model_available(model):
     return result.returncode == 0
 
 
+def _elapsed_seconds(pid):
+    """Return a process's elapsed runtime in seconds."""
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "etime="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+    elapsed = result.stdout.strip()
+    if not elapsed:
+        return 0
+    try:
+        days_text, clock = elapsed.split("-", 1) if "-" in elapsed else ("0", elapsed)
+        parts = [int(part) for part in clock.split(":")]
+        if len(parts) == 2:
+            hours, minutes, seconds = 0, parts[0], parts[1]
+        elif len(parts) == 3:
+            hours, minutes, seconds = parts
+        else:
+            return 0
+        return int(days_text) * 86400 + hours * 3600 + minutes * 60 + seconds
+    except ValueError:
+        return 0
+
+
 def find_running_process(date_text):
-    """Return the PID of a process-email.py run for date_text, if any."""
+    """Return (PID, elapsed seconds) for a matching process, if any."""
     try:
         result = subprocess.run(
             ["ps", "aux"],
@@ -87,9 +117,10 @@ def find_running_process(date_text):
         for index, argument in enumerate(command[:-1]):
             if Path(argument).name == "process-email.py" and command[index + 1] == date_text:
                 try:
-                    return int(fields[1])
+                    pid = int(fields[1])
                 except ValueError:
                     return None
+                return pid, _elapsed_seconds(pid)
     return None
 
 
@@ -168,12 +199,14 @@ def main():
             "跟踪文件日期保持不变"
         )
 
-    running_pid = find_running_process(date_text)
-    if running_pid is not None:
+    running_process = find_running_process(date_text)
+    if running_process is not None:
+        running_pid, elapsed_seconds = running_process
         logger.warning(
-            "已经有process-email.py %s 运行了（PID %s），本次暂不运行",
-            date_text,
+            "有进程[%s] process-email.py %s (已经运行 %s 秒），本次暂不运行",
             running_pid,
+            date_text,
+            elapsed_seconds,
         )
         return 0
 
