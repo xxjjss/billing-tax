@@ -13,6 +13,7 @@ Usage:
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,12 +21,16 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 BIN_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN_DIR.parent))
+from logging_helper import get_logger
+
 TRACKING_FILE = BIN_DIR / "processing-email.date"
 PROCESS_EMAIL = BIN_DIR / "process-email.py"
 TIMEOUT_SECONDS = 60 * 60
 PARSED_MESSAGE = re.compile(r"\bparsed\s+(\d+)/(\d+)\s+emails\b")
 RETRY_MODEL = "deepseek/deepseek-v4-flash"
 LOCAL_MODEL = "ollama/qwen3.5:9b"
+logger = get_logger("process-email")
 
 
 def fail(message):
@@ -56,6 +61,36 @@ def model_available(model):
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0
+
+
+def find_running_process(date_text):
+    """Return the PID of a process-email.py run for date_text, if any."""
+    try:
+        result = subprocess.run(
+            ["ps", "aux"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 10)
+        if len(fields) < 11:
+            continue
+        try:
+            command = shlex.split(fields[10])
+        except ValueError:
+            continue
+        for index, argument in enumerate(command[:-1]):
+            if Path(argument).name == "process-email.py" and command[index + 1] == date_text:
+                try:
+                    return int(fields[1])
+                except ValueError:
+                    return None
+    return None
 
 
 def check_result(returncode, stdout, stderr):
@@ -132,6 +167,15 @@ def main():
             f"跟踪日期 {date_text} 距当前不足 48 小时，暂不处理；"
             "跟踪文件日期保持不变"
         )
+
+    running_pid = find_running_process(date_text)
+    if running_pid is not None:
+        logger.warning(
+            "已经有process-email.py %s 运行了（PID %s），本次暂不运行",
+            date_text,
+            running_pid,
+        )
+        return 0
 
     returncode, stdout, stderr = run_process(date_text)
     is_succeed, result= check_result(returncode, stdout, stderr)
