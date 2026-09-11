@@ -6,7 +6,7 @@
 #   2. 应用目录下创建/合并 config.yaml(template 新增字段追加到已有配置)
 #   3. 复制 scripts/ 到 {app-folder}/bin,并检查 PATH
 #   4. 复制 config_loader / logging_helper / config.yaml.template 等组件到 app-folder
-#   5. 物化 agents/ + skills/ 到 .opencode/,让 opencode 自动发现
+#   5. 物化 agents/ + skills/ 到 $APP_FOLDER/.opencode/,让 opencode 自动发现
 #      并同步 opencode.jsonc 的 skills.paths 注册到 .opencode/skills
 set -euo pipefail
 
@@ -156,11 +156,11 @@ echo "==> 复制组件到 $APP_FOLDER"
 cp "$REPO_DIR/config_loader.py" "$REPO_DIR/logging_helper.py" "$APP_FOLDER"/
 
 #--------------------------------------------------------------
-# 5. 物化 agents/skills 到 .opencode/,供 opencode 自动发现
+# 5. 物化 agents/skills 到 $APP_FOLDER/.opencode/,供 opencode 自动发现
 #--------------------------------------------------------------
-OP_AGENTS="$REPO_DIR/.opencode/agents"
-OP_SKILLS="$REPO_DIR/.opencode/skills"
-echo "==> 同步 opencode 组件到 .opencode/"
+OP_AGENTS="$APP_FOLDER/.opencode/agents"
+OP_SKILLS="$APP_FOLDER/.opencode/skills"
+echo "==> 同步 opencode 组件到 $APP_FOLDER/.opencode/"
 mkdir -p "$OP_AGENTS" "$OP_SKILLS"
 
 cp "$REPO_DIR"/agents/*.md "$OP_AGENTS"/ 2>/dev/null || true
@@ -169,6 +169,10 @@ for skill_dir in "$REPO_DIR"/skills/*/; do
   name="$(basename "$skill_dir")"
   mkdir -p "$OP_SKILLS/$name"
   cp -R "$skill_dir". "$OP_SKILLS/$name"/
+  if [[ -d "$REPO_DIR/scripts" ]]; then
+    rm -rf "$OP_SKILLS/$name/scripts"
+    cp -R "$REPO_DIR/scripts" "$OP_SKILLS/$name/scripts"
+  fi
 done
 
 # 注册:同步 opencode.jsonc 的 skills.paths 指向物化后的 .opencode/skills,

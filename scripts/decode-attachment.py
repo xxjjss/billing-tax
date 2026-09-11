@@ -30,7 +30,12 @@ import sys
 from pathlib import Path
 
 # Allow helpers at the repository/install root.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+_install_root = Path(__file__).resolve().parent
+for _ in range(5):
+    if (_install_root / "config_loader.py").exists() or (_install_root / "config.yaml").exists():
+        break
+    _install_root = _install_root.parent
+sys.path.insert(0, str(_install_root))
 from config_loader import get_config
 
 DEFAULT_OUT_PATH = "{app-folder}/out/attachments"
