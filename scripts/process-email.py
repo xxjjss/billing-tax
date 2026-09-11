@@ -176,7 +176,7 @@ def run(date_text, print_log=False, max_workers=None, model=None):
         logger.info("无邮件需要解析: %s", date_text)
         return {"result": 0, "message": "no emails", "emails": []}
 
-    max_workers = max_workers or min(len(downloaded), 4)
+    max_workers = max_workers or 1
     logger.info("并行解析 %d 封邮件 -> %s", len(downloaded), output_dir)
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -218,7 +218,7 @@ def main():
         "--max-workers",
         type=int,
         default=None,
-        help="并行解析的进程数，默认 min(邮件数, 4)",
+        help="并行解析的进程数，默认 1",
     )
     parser.add_argument(
         "-m",
