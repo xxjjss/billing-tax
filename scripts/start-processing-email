@@ -7,6 +7,9 @@ suitable for a scheduled job that automatically works through historical emails
 one day at a time until it catches up to the present.
 The script will not process emails for a date that is less than 48 hours old,
 to avoid interfering with the normal email flow.
+
+模型选择（默认 -> 本地 -> 备用）与失败重试由 process-email.py 负责，
+本脚本只负责调度与推进跟踪日期。
 Usage:
     python3 scripts/start-processing-email
 """
@@ -14,7 +17,6 @@ Usage:
 import json
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from datetime import date, datetime, timedelta
@@ -28,39 +30,12 @@ TRACKING_FILE = BIN_DIR / "processing-email.date"
 PROCESS_EMAIL = BIN_DIR / "process-email.py"
 TIMEOUT_SECONDS = 60 * 60
 PARSED_MESSAGE = re.compile(r"\bparsed\s+(\d+)/(\d+)\s+emails\b")
-RETRY_MODEL = "deepseek/deepseek-v4-flash"
-LOCAL_MODEL = "ollama/qwen3.5:9b"
 logger = get_logger("process-email")
 
 
 def fail(message):
     print(message, file=sys.stderr)
     return 1
-
-
-def model_available(model):
-    """Return whether a locally managed model is available to use."""
-    if not isinstance(model, str) or not model.strip():
-        return False
-
-    provider, separator, model_name = model.partition("/")
-    if provider != "ollama" or not separator or not model_name:
-        return True
-
-    if shutil.which("ollama") is None:
-        return False
-
-    try:
-        result = subprocess.run(
-            ["ollama", "show", model_name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
 
 
 def _elapsed_seconds(pid):
@@ -166,10 +141,8 @@ def check_result(returncode, stdout, stderr):
     return is_succeed, result
 
 
-def run_process(date_text, model=None):
+def run_process(date_text):
     command = ["python3", str(PROCESS_EMAIL), date_text]
-    if model:
-        command += ["-m", model]
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -211,18 +184,9 @@ def main():
         return 0
 
     returncode, stdout, stderr = run_process(date_text)
-    is_succeed, result= check_result(returncode, stdout, stderr)
-    if not is_succeed and model_available(LOCAL_MODEL):
-        returncode, stdout, stderr = run_process(date_text, LOCAL_MODEL)
-        is_succeed, result= check_result(returncode, stdout, stderr)
-    if not is_succeed:
-         returncode, stdout, stderr = run_process(date_text, RETRY_MODEL)
-         is_succeed, result= check_result(returncode, stdout, stderr)
-    
-
+    is_succeed, result = check_result(returncode, stdout, stderr)
     if not is_succeed:
         return fail(f"邮件处理失败: {json.dumps(result, ensure_ascii=False)}")
-
 
     next_date = processing_date + timedelta(days=1)
     try:
