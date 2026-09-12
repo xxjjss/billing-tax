@@ -15,7 +15,7 @@ matching reader in sequence (gmail -> read-gmail.py, yahoo -> read-yahoo.py).
 Step 2 runs the parse-email skill headlessly, one `opencode run` per downloaded
 email, over every file the readers returned.
 
-模型选择在本脚本内完成：默认模型 -> 本地模型(可用时) -> 远程备用模型。
+模型选择完全来自 config.yaml 的 model 段：默认模型 -> 备用模型。
 单封邮件超时或返回 429 时立即切换下一个模型，只重试该封失败邮件，
 不会重跑其它已处理/成功的邮件。
 """
@@ -50,9 +50,7 @@ PARSE_EMAIL_TIMEOUT_SECONDS = 15 * 60
 IDLE_TIMEOUT_SECONDS = 120
 # 出现 429 后若长时间没有新输出，判定为限流失败并切换模型。
 RATE_LIMIT_IDLE_SECONDS = 30
-# 模型回退链：默认模型 -> 本地模型(可用时) -> 远程备用模型。
-LOCAL_MODEL = "ollama/qwen3.5:9b"
-RETRY_MODEL = "deepseek/deepseek-v4-flash"
+# 模型回退链完全来自 config.yaml 的 model 段：default -> backup。
 # 触发切换模型的失败原因。
 SWITCH_MODEL_REASONS = ("timeout", "rate_limit")
 RATE_LIMIT_PATTERN = re.compile(
@@ -105,38 +103,21 @@ def find_opencode():
     raise FileNotFoundError("未找到 opencode 可执行文件")
 
 
-def model_available(model):
-    """Return whether a locally managed model is available to use."""
-    if not isinstance(model, str) or not model.strip():
-        return False
+def build_model_chain(primary=None, config=None):
+    """Build the model chain from config.yaml's `model` section.
 
-    provider, separator, model_name = model.partition("/")
-    if provider != "ollama" or not separator or not model_name:
-        return True
-
-    if shutil.which("ollama") is None:
-        return False
-
-    try:
-        result = subprocess.run(
-            ["ollama", "show", model_name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
-
-
-def build_model_chain(primary=None):
-    """Build the default -> local(available) -> retry model fallback chain."""
-    chain = [primary]
-    if model_available(LOCAL_MODEL) and LOCAL_MODEL not in chain:
-        chain.append(LOCAL_MODEL)
-    if RETRY_MODEL not in chain:
-        chain.append(RETRY_MODEL)
+    The default model is tried first; on timeout / 429 the backup model is
+    tried for the same email. `primary` (CLI --model) overrides the configured
+    default. No built-in model names are used.
+    """
+    model_config = (config or {}).get("model", {}) or {}
+    default_model = model_config.get("default")
+    backup_model = model_config.get("backup")
+    if not default_model:
+        raise ValueError("config.yaml 缺少 model.default")
+    chain = [primary or default_model]
+    if backup_model and backup_model not in chain:
+        chain.append(backup_model)
     return chain
 
 
@@ -383,7 +364,7 @@ def run(date_text, print_log=False, max_workers=None, model=None):
         logger.info("无邮件需要解析: %s", date_text)
         return {"result": 0, "message": "no emails", "emails": []}
 
-    model_chain = build_model_chain(model)
+    model_chain = build_model_chain(model, cfg)
     max_workers = max_workers or 1
     logger.info(
         "并行解析 %d 封邮件 -> %s（模型链: %s）",
@@ -441,10 +422,10 @@ def main():
         "-m",
         "--model",
         default=None,
-        help="覆盖默认(首个)模型；回退链仍为 默认 -> 本地 -> 备用",
+        help="覆盖默认(首个)模型；回退链仍为 默认 -> 备用",
     )
     args = parser.parse_args()
-    logger.info("=======> 处理邮件 [%s]: %s", args.model or "default", args.date)
+    logger.info("=======> 处理邮件 [%s]: %s", args.model or "configured default", args.date)
     result = run(args.date, args.print_log, args.max_workers, args.model)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["result"] >= 0 else 1

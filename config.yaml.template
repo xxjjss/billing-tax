@@ -31,3 +31,7 @@ email:
           type: "gmail"
           # 保存邮箱凭据的环境变量名。
           token: "GMAIL_APP_PASSWORD"
+
+model:
+    default: "opencode/big-pickle"
+    backup: "deepseek/deepseek-v4-flash"
