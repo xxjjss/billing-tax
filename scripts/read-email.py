@@ -13,6 +13,7 @@ from email.header import decode_header
 from email.message import Message
 from email.utils import parseaddr
 from pathlib import Path
+from email.utils import parsedate_to_datetime
 
 from config_loader import get_config
 
@@ -116,8 +117,18 @@ def extract_message(message: Message, raw_message):
     }
 
 
-def unique_path(directory, sender, subject):
-    base = f"{safe_filename(sender, 'unknown-sender')}-{safe_filename(subject, 'no-subject')}"
+def unique_path(directory, sender, subject, date_str):
+    """
+    将包含 RFC 2822 风格的时间字符串转换为毫秒级 Unix 时间戳 (int)。
+    兼容带星期/不带星期、附带时区名称 (如 (UTC)) 等格式。
+    """
+    # 自动解析各种标准的日期字符串并转为 datetime 对象
+    dt = parsedate_to_datetime(date_str.strip())
+    
+    # 转为毫秒级时间戳
+    ts = int(dt.timestamp() * 1000)
+
+    base = f"{ts}-{safe_filename(sender, 'unknown-sender')}-{safe_filename(subject, 'no-subject')}"
     return directory / f"{base}.json"
 
 
@@ -307,7 +318,7 @@ def read_day(
                         logger.info("跳过重复邮件 (Message-ID 已存在): %s", message_id)
                         continue
                     seen_message_ids.add(message_id)
-                path = unique_path(output_dir, record["sender"], record["subject"])
+                path = unique_path(output_dir, record["sender"], record["subject"], record["date"])
                 parsed_path = path.with_name(f"parsed-{path.name}")
                 if parsed_path.exists():
                     logger.info("文件已经处理，跳过: %s", path)

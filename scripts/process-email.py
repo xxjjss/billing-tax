@@ -265,10 +265,10 @@ def parse_email_headless(email_path, output_dir, model=None):
     parsed_email_path = Path(email_path).with_name(f"parsed-{Path(email_path).name}")
     if parsed_email_path.exists():
         message = f"解析完成，但目标文件已存在，无法重命名: {parsed_email_path}"
-        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, message)
+        logger.error("[%s]解析完成，但重命名失败 (%s): %s", model or "default", Path(email_path).name, message)
         return {
             "email": email_path,
-            "result": -1,
+            "result": 0,
             "message": message,
             "reason": "error",
             "model": model,
@@ -277,10 +277,10 @@ def parse_email_headless(email_path, output_dir, model=None):
         Path(email_path).rename(parsed_email_path)
     except OSError as error:
         message = f"解析完成，但重命名文件失败: {error}"
-        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, message)
+        logger.error("[%s]解析完成，但重命名失败 (%s): %s", model or "default", Path(email_path).name, message)
         return {
             "email": email_path,
-            "result": -1,
+            "result": 0,
             "message": message,
             "reason": "error",
             "model": model,
