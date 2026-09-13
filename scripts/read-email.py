@@ -309,16 +309,19 @@ def read_day(
                     seen_message_ids.add(message_id)
                 path = unique_path(output_dir, record["sender"], record["subject"])
                 parsed_path = path.with_name(f"parsed-{path.name}")
-                if path.exists() or parsed_path.exists():
-                    logger.info("文件已经存在，跳过重写: %s", path)
+                if parsed_path.exists():
+                    logger.info("文件已经处理，跳过: %s", path)
                     continue
-                path.write_text(
-                    json.dumps(record, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
+                if  path.exists():
+                    logger.info("文件已经存在，跳过重写: %s", path)
+                else:
+                    path.write_text(
+                        json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    logger.info("已保存: %s", path)
                 path = path.resolve()
                 emails.append(str(path))
-                logger.info("已保存: %s", path)
         return {
             "result": len(emails),
             "message": (

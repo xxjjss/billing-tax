@@ -90,7 +90,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 
 3. 阅读邮件正文与主题；
 4. 用 Read 工具阅读解码出的每个附件（PDF 或图片直接读取）；
-5. 阅读 `<repo-root>/schema/receipt.schema.yaml`，理解各字段定义与约束。
+5. 阅读 `$APP_FOLDER/schema/receipt.schema.yaml`，理解各字段定义与约束。
 
 ### Step 4. 提取字段并写入 billing-tax.csv
 
@@ -116,7 +116,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
    file` 或整文件重写——那会覆盖其他进程已写入的行。追加只准走上面的
    `append-csv` 脚本。
 
-5. 字段规则（对齐 `schema/receipt.schema.yaml`）：
+5. 字段规则（对齐 `$APP_FOLDER/schema/receipt.schema.yaml`）：
    - `charge_type` / `charge_subtype` 取 schema 枚举值，无法归类填 `其他`；
    - `amount` 为数字；**退货/退款按账单记账，金额记为负值**
      （如网购退货、退款明细），并在 `note` 中注明是退款及原因、关联订单号；
@@ -139,7 +139,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 
 3. 阅读邮件正文与主题；
 4. 用 Read 工具阅读解码出的每个附件（PDF 或图片直接读取）；
-5. 阅读 `<repo-root>/schema/receipt.schema.yaml`，理解各字段定义与约束。
+5. 阅读 `$APP_FOLDER/schema/receipt.schema.yaml`，理解各字段定义与约束。
    字段使用与 receipt 相同的 schema 与列结构。
 
 ### Step 6. 提取字段并写入 income.csv
@@ -165,7 +165,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 4. **严禁**对 `<output-path>/income.csv` 使用 write / edit 工具、
    `cat > file` 或整文件重写；追加只准走 `append-csv` 脚本。
 
-5. 字段规则（对齐 `schema/receipt.schema.yaml`，语义按收入理解）：
+5. 字段规则（对齐 `$APP_FOLDER/schema/receipt.schema.yaml`，语义按收入理解）：
    - 收入通常不属于 schema 的房产/购物/旅行枚举，`charge_type` / `charge_subtype`
      填 `其他`；若收入本身可归入某枚举（如平台返现、退款之外的补贴），按枚举填；
    - **房产短租收入（如 airbnb 房东到账）归入 `房产` / `出租`**；

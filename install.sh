@@ -154,6 +154,8 @@ esac
 #--------------------------------------------------------------
 echo "==> 复制组件到 $APP_FOLDER"
 cp "$REPO_DIR/config_loader.py" "$REPO_DIR/logging_helper.py" "$APP_FOLDER"/
+mkdir -p "$APP_FOLDER/schema"
+cp "$REPO_DIR/schema/receipt.schema.yaml" "$APP_FOLDER/schema/receipt.schema.yaml"
 
 #--------------------------------------------------------------
 # 5. 物化 agents/skills 到 $APP_FOLDER/.opencode/,供 opencode 自动发现
@@ -191,6 +193,7 @@ echo "    应用目录 : $APP_FOLDER"
 echo "    config   : $APP_CONFIG"
 echo "    bin      : $BIN_DIR"
 echo "    组件     : $APP_FOLDER/{config_loader.py,logging_helper.py}"
+echo "    schema   : $APP_FOLDER/schema/receipt.schema.yaml"
 echo "    opencode : $OP_AGENTS, $OP_SKILLS"
 echo ""
 echo "下一步建议:"
