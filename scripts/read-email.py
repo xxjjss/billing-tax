@@ -241,6 +241,7 @@ def read_day(
     date_text = target_date.isoformat()
     folders = list(folders or ["INBOX"])
     emails = []
+    found_emails = 0
     seen_message_ids = set()
     connection = None
     try:
@@ -277,6 +278,7 @@ def read_day(
                 raise RuntimeError(f"搜索邮件失败 ({folder}): {data!r}")
 
             message_uids = data[0].split() if data and data[0] else []
+            found_emails += len(message_uids)
             logger.info(
                 "%s 找到 %d 封邮件，日期: %s",
                 folder,
@@ -306,6 +308,10 @@ def read_day(
                         continue
                     seen_message_ids.add(message_id)
                 path = unique_path(output_dir, record["sender"], record["subject"])
+                parsed_path = path.with_name(f"parsed-{path.name}")
+                if path.exists() or parsed_path.exists():
+                    logger.info("文件已经存在，跳过重写: %s", path)
+                    continue
                 path.write_text(
                     json.dumps(record, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
@@ -315,7 +321,10 @@ def read_day(
                 logger.info("已保存: %s", path)
         return {
             "result": len(emails),
-            "message": f"Downloaded {len(emails)} email on date {date_text}",
+            "message": (
+                f"Found {found_emails} email, downloaded {len(emails)} email "
+                f"on date {date_text}"
+            ),
             "emails": emails,
         }
     except Exception as error:

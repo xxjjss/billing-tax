@@ -244,17 +244,17 @@ def parse_email_headless(email_path, output_dir, model=None):
 
     if reason == "timeout":
         message = f"opencode 超时 ({PARSE_EMAIL_TIMEOUT_SECONDS}s): {Path(email_path).name}"
-        logger.error("parse-email 失败 (%s): %s", Path(email_path).name, message)
+        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, message)
         return {"email": email_path, "result": -1, "message": message, "reason": "timeout", "model": model}
 
     if reason == "rate_limit" or (returncode != 0 and is_rate_limit(stdout + stderr)):
         message = f"限流(429)，已中止并准备切换模型: {Path(email_path).name}"
-        logger.error("parse-email 失败 (%s): %s", Path(email_path).name, message)
+        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, message)
         return {"email": email_path, "result": -1, "message": message, "reason": "rate_limit", "model": model}
 
     if returncode != 0:
         tail = stdout[-2000:] or stderr[-2000:]
-        logger.error("parse-email 失败 (%s): %s", Path(email_path).name, tail)
+        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, tail)
         return {"email": email_path, "result": -1, "message": tail, "reason": "error", "model": model}
 
     records = parse_jsonl(stdout)
@@ -262,8 +262,37 @@ def parse_email_headless(email_path, output_dir, model=None):
     message = "ok"
     if summary:
         message = json.dumps(summary, ensure_ascii=False, default=str)
-    logger.info("parse-email 完成 (%s): %s", Path(email_path).name, message)
-    return {"email": email_path, "result": 0, "message": message, "output": summary, "model": model}
+    parsed_email_path = Path(email_path).with_name(f"parsed-{Path(email_path).name}")
+    if parsed_email_path.exists():
+        message = f"解析完成，但目标文件已存在，无法重命名: {parsed_email_path}"
+        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, message)
+        return {
+            "email": email_path,
+            "result": -1,
+            "message": message,
+            "reason": "error",
+            "model": model,
+        }
+    try:
+        Path(email_path).rename(parsed_email_path)
+    except OSError as error:
+        message = f"解析完成，但重命名文件失败: {error}"
+        logger.error("[%s]parse-email 失败 (%s): %s", model or "default", Path(email_path).name, message)
+        return {
+            "email": email_path,
+            "result": -1,
+            "message": message,
+            "reason": "error",
+            "model": model,
+        }
+    logger.info("parse-email 完成 (%s): %s", model or "default", parsed_email_path.name, message)
+    return {
+        "email": str(parsed_email_path),
+        "result": 0,
+        "message": message,
+        "output": summary,
+        "model": model,
+    }
 
 
 def parse_email_with_fallback(email_path, output_dir, model_chain):
