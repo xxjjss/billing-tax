@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Run process-email for the date in the local tracking file.
+
+When all emails for the tracked date are processed successfully, advance the
+date （given in ./processing-email.date) by one day . This makes the launcher 
+suitable for a scheduled job that automatically works through historical emails 
+one day at a time until it catches up to the present.
+The script will not process emails for a date that is less than 48 hours old,
+to avoid interfering with the normal email flow.
+
+模型选择（默认 -> 本地 -> 备用）与失败重试由 process-email.py 负责，
+本脚本只负责调度与推进跟踪日期。
+Usage:
+    python3 scripts/start-processing-email
+"""
+
+import json
+import re
+import shlex
+import subprocess
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+BIN_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN_DIR.parent))
+from logging_helper import get_logger
+
+TRACKING_FILE = BIN_DIR / "processing-email.date"
+PROCESS_EMAIL = BIN_DIR / "process-email.py"
+TIMEOUT_SECONDS = 60 * 60
+PARSED_MESSAGE = re.compile(r"\bparsed\s+(\d+)/(\d+)\s+emails\b")
+logger = get_logger("process-email")
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    return 1
+
+
+def _elapsed_seconds(pid):
+    """Return a process's elapsed runtime in seconds."""
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "etime="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+    elapsed = result.stdout.strip()
+    if not elapsed:
+        return 0
+    try:
+        days_text, clock = elapsed.split("-", 1) if "-" in elapsed else ("0", elapsed)
+        parts = [int(part) for part in clock.split(":")]
+        if len(parts) == 2:
+            hours, minutes, seconds = 0, parts[0], parts[1]
+        elif len(parts) == 3:
+            hours, minutes, seconds = parts
+        else:
+            return 0
+        return int(days_text) * 86400 + hours * 3600 + minutes * 60 + seconds
+    except ValueError:
+        return 0
+
+
+def find_running_process(date_text):
+    """Return (PID, elapsed seconds) for a matching process, if any."""
+    try:
+        result = subprocess.run(
+            ["ps", "aux"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 10)
+        if len(fields) < 11:
+            continue
+        try:
+            command = shlex.split(fields[10])
+        except ValueError:
+            continue
+        for index, argument in enumerate(command[:-1]):
+            if Path(argument).name == "process-email.py" and command[index + 1] == date_text:
+                try:
+                    pid = int(fields[1])
+                except ValueError:
+                    return None
+                return pid, _elapsed_seconds(pid)
+    return None
+
+
+def check_result(returncode, stdout, stderr):
+    if returncode is None:
+        return False, {
+            "result": -1,
+            "message": f"process-email.py 超时（{TIMEOUT_SECONDS} 秒）",
+            "emails": [],
+        }
+
+    try:
+        result = json.loads((stdout or "").strip())
+    except json.JSONDecodeError as error:
+        detail = (stderr or stdout or "").strip()
+        return False, {
+            "result": -1,
+            "message": f"process-email.py 未返回合法 JSON: {error}; {detail}",
+            "emails": [],
+        }
+
+    if not isinstance(result, dict):
+        return False, {
+            "result": -1,
+            "message": "process-email.py 返回的 JSON 不是对象",
+            "emails": [],
+        }
+
+    message = result.get("message")
+    match = PARSED_MESSAGE.search(message) if isinstance(message, str) else None
+    is_no_emails = message == "no emails"
+    is_succeed = (
+        returncode == 0
+        and result.get("result") == 0
+        and (
+            is_no_emails
+            or (
+                match is not None
+                and match.group(1) == match.group(2)
+            )
+        )
+    )
+    return is_succeed, result
+
+
+def run_process(date_text):
+    command = ["python3", str(PROCESS_EMAIL), date_text]
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        return None, None, None
+    return process.returncode, stdout, stderr
+
+
+def main():
+    try:
+        date_text = TRACKING_FILE.read_text(encoding="utf-8").strip()
+        processing_date = date.fromisoformat(date_text)
+    except (OSError, ValueError) as error:
+        return fail(f"无法读取跟踪日期 {TRACKING_FILE}: {error}")
+
+    cutoff = datetime.now() - timedelta(hours=48)
+    if datetime.combine(processing_date, datetime.min.time()) >= cutoff:
+        return fail(
+            f"跟踪日期 {date_text} 距当前不足 48 小时，暂不处理；"
+            "跟踪文件日期保持不变"
+        )
+
+    running_process = find_running_process(date_text)
+    if running_process is not None:
+        running_pid, elapsed_seconds = running_process
+        logger.warning(
+            "有进程[%s] process-email.py %s (已经运行 %s 秒），本次暂不运行",
+            running_pid,
+            date_text,
+            elapsed_seconds,
+        )
+        return 0
+
+    returncode, stdout, stderr = run_process(date_text)
+    is_succeed, result = check_result(returncode, stdout, stderr)
+    if not is_succeed:
+        return fail(f"邮件处理失败: {json.dumps(result, ensure_ascii=False)}")
+
+    next_date = processing_date + timedelta(days=1)
+    try:
+        TRACKING_FILE.write_text(f"{next_date.isoformat()}\n", encoding="utf-8")
+    except OSError as error:
+        return fail(f"无法更新跟踪日期 {TRACKING_FILE}: {error}")
+
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,20 @@
+# raw bills (optional, may contain sensitive data)
+bills/
+
+# generated artifacts
+out/
+
+# generated user config (template: config.yaml.template)
+config.yaml
+
+# materialized opencode components (install.sh generates from agents/ + skills/)
+.opencode/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# os / editor
+.DS_Store
