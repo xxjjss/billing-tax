@@ -3,7 +3,8 @@
 #
 # 所做工作:
 #   1. 读取 config.yaml.template 中的 app-folder 并创建应用目录
-#   2. 应用目录下创建/合并 config.yaml(template 新增字段追加到已有配置)
+#   2. 应用目录下创建/合并 config.yaml(template 新增字段追加到已有配置，
+#      含已存在顶层 key 下新增的二级 key，如 model.available)
 #   3. 复制 scripts/ 到 {app-folder}/bin,并检查 PATH
 #   4. 复制 config_loader / logging_helper / config.yaml.template 等组件到 app-folder
 #   5. 物化 agents/ + skills/ 到 $APP_FOLDER/.opencode/,让 opencode 自动发现
@@ -63,7 +64,107 @@ append_missing_top_level() {
       printf '\n%s\n' "$block" >> "$dst"
       echo "  config.yaml 已追加新字段: $key"
     fi
-  done < <(grep -E '^[^[:space:]#].*:' "$src" | sed -E 's/^([^:]*):.*/\1/')
+    done < <(grep -E '^[^[:space:]#].*:' "$src" | sed -E 's/^([^:]*):.*/\1/')
+}
+
+# 将 src 中、dst 已存在顶层 key 之下缺失的二级 key 块追加到 dst 对应块末尾
+# (顶层合并补不上这种，如 model 之下新增的 available)。只处理二级，
+# 更深层级的新增请手动合并。
+append_missing_nested() {
+  local src="$1" dst="$2"
+  python3 - "$src" "$dst" <<'PY'
+import re
+import sys
+
+src_path, dst_path = sys.argv[1], sys.argv[2]
+TOP = re.compile(r"^[^ \t#][^:]*:")
+
+def split_top(lines):
+    for i, line in enumerate(lines):
+        if TOP.match(line):
+            yield line.split(":", 1)[0].strip(), i
+
+def top_block_end(lines, start):
+    for i in range(start + 1, len(lines)):
+        if TOP.match(lines[i]):
+            return i
+    return len(lines)
+
+def children(lines, start, end):
+    """Direct-child key -> (line_index, indent), list-aware."""
+    result = {}
+    list_indent = None
+    for i in range(start + 1, end):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        nospace = line.lstrip(" \t")
+        if list_indent is not None and indent > list_indent:
+            continue
+        list_indent = None
+        if nospace.startswith("- "):
+            list_indent = indent
+            continue
+        if indent > 0 and ":" in nospace:
+            key = nospace.split(":", 1)[0].strip()
+            if key and key not in result:
+                result[key] = (i, indent)
+    return result
+
+def child_block(lines, end, idx, indent):
+    block = [lines[idx]]
+    for i in range(idx + 1, end):
+        line = lines[i]
+        if TOP.match(line):
+            break
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            block.append(line)
+            continue
+        cur = len(line) - len(line.lstrip(" \t"))
+        if cur <= indent:
+            break
+        block.append(line)
+    return block
+
+src_lines = open(src_path, encoding="utf-8").read().splitlines(keepends=True)
+dst_lines = open(dst_path, encoding="utf-8").read().splitlines(keepends=True)
+
+src_tops = dict(split_top(src_lines))
+dst_tops = dict(split_top(dst_lines))
+
+added = []
+for key, s_start in src_tops.items():
+    if key not in dst_tops:
+        continue
+    s_end = top_block_end(src_lines, s_start)
+    d_start = dst_tops[key]
+    d_end = top_block_end(dst_lines, d_start)
+    src_kids = children(src_lines, s_start, s_end)
+    dst_kids = children(dst_lines, d_start, d_end)
+    missing = [k for k in src_kids if k not in dst_kids]
+    if not missing:
+        continue
+    chunk = []
+    for k in missing:
+        idx, indent = src_kids[k]
+        chunk.extend(child_block(src_lines, s_end, idx, indent))
+        added.append(f"{key}.{k}")
+    while chunk and not chunk[-1].strip():
+        chunk.pop()
+    block = ["\n"] + chunk
+    if not block[-1].endswith("\n"):
+        block[-1] = block[-1] + "\n"
+    dst_lines[d_end:d_end] = block
+    dst_tops = dict(split_top(dst_lines))
+
+if added:
+    open(dst_path, "w", encoding="utf-8").write("".join(dst_lines))
+    for item in added:
+        print(f"  config.yaml 已追加新字段: {item}")
+PY
 }
 
 if [[ ! -f "$APP_CONFIG" ]]; then
@@ -72,6 +173,8 @@ if [[ ! -f "$APP_CONFIG" ]]; then
 else
   echo "==> 合并配置字段 -> $APP_CONFIG"
   append_missing_top_level "$TEMPLATE" "$APP_CONFIG"
+  echo "==> 合并嵌套配置字段 -> $APP_CONFIG"
+  append_missing_nested "$TEMPLATE" "$APP_CONFIG"
 fi
 
 #--------------------------------------------------------------

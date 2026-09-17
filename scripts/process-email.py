@@ -18,10 +18,13 @@ a queue.LifoQueue).
 Step 2 starts one thread per model listed in config.yaml `model.available`:
 each thread pops one email at a time from the top of the stack and parses it
 headlessly with its own model (`opencode run` via parse_email_headless).
-On any error the unprocessed email is pushed back onto the stack and that
-thread exits; an empty stack also ends the thread. After all model threads
-finish, leftover emails (if any) are parsed once each with `model.backup`.
-All log lines carry the model in use.
+An atomic counter (`email_count`, seeded with the stack size) is decremented
+on each success. On any error the unprocessed email is pushed back onto the
+stack and that thread exits; an empty stack ends a thread only when the
+counter has reached zero, otherwise the thread sleeps 10s and retries (so
+pushed-back emails are picked up by surviving threads). After all model
+threads finish, leftover emails (if any) are parsed once each with
+`model.backup`. All log lines carry the model in use.
 """
 
 import argparse
@@ -366,7 +369,9 @@ def _read_available_models(cfg):
     models = []
     value = model_cfg.get("available")
     if isinstance(value, list):
-        models = [str(item).strip() for item in value if str(item).strip()]
+        # config_loader 把 scalar list 项解析成空 dict，只收字符串项；
+        # 全是空 dict 时视为无结果，继续走 raw 扫描。
+        models = [item.strip() for item in value if isinstance(item, str) and item.strip()]
     if not models:
         try:
             lines = config_file().read_text(encoding="utf-8").splitlines()
@@ -383,18 +388,27 @@ def _read_available_models(cfg):
     return unique
 
 
-def _model_worker(model, stack, output_dir, stats, stats_lock):
+def _model_worker(model, stack, output_dir, email_count, email_count_lock, stats, stats_lock):
     """Pop emails from the stack top and parse each with this thread's model.
 
     On any error the current (unprocessed) email is pushed back onto the stack
-    and the thread exits; an empty stack also ends the thread.
+    and the thread exits (unchanged). An empty stack ends the thread only when
+    the atomic email counter has reached zero (all emails done); otherwise the
+    thread sleeps 10s and retries, so emails pushed back by failed threads are
+    picked up instead of stranded.
     """
     while True:
         try:
             email_path = stack.get_nowait()
         except queue.Empty:
-            logger.info("[%s] 栈为空，线程退出", model)
-            return
+            with email_count_lock:
+                remaining = email_count[0]
+            if remaining <= 0:
+                logger.info("[%s] 栈为空且计数为零，邮件处理完毕，线程退出", model)
+                return
+            logger.info("[%s] 栈为空但仍有 %d 封未处理，休眠10秒后重试", model, remaining)
+            time.sleep(10)
+            continue
         try:
             result = parse_email_headless(email_path, output_dir, model)
             ok = result.get("result") == 0
@@ -404,6 +418,8 @@ def _model_worker(model, stack, output_dir, stats, stats_lock):
             detail = str(error)
             logger.error("[%s] parse-email 异常 (%s): %s", model, Path(email_path).name, error)
         if ok:
+            with email_count_lock:
+                email_count[0] -= 1
             with stats_lock:
                 stats["done"] += 1
         else:
@@ -453,11 +469,15 @@ def run(date_text, print_log=False):
 
     stats = {"done": 0, "pushed_back": 0}
     stats_lock = threading.Lock()
+    # 原子计数：栈中邮件总数；成功处理一封减一。空栈的线程据此判断是退出
+    # 还是休眠重试（写回栈的邮件会被重试线程取走，不会遗漏）。
+    email_count = [len(all_emails)]
+    email_count_lock = threading.Lock()
     threads = []
     for model in available:
         thread = threading.Thread(
             target=_model_worker,
-            args=(model, downloaded, str(output_dir), stats, stats_lock),
+            args=(model, downloaded, str(output_dir), email_count, email_count_lock, stats, stats_lock),
             name=f"parse-{model}",
             daemon=True,
         )
