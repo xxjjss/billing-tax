@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Download emails for one date from every configured account, then headlessly
-run the parse-email skill over each downloaded email in parallel.
+run the parse-email skill over each downloaded email, one thread per model.
 
 The date argument drives both the mailbox query (YYYY-MM-DD) and the output
 year folder: parse results land in {output-folder}/<year>, where output-folder
@@ -12,16 +12,19 @@ Usage:
 
 Step 1 reads `email.emails` from config.yaml and, for each account, calls the
 matching reader in sequence (gmail -> read-gmail.py, yahoo -> read-yahoo.py).
-Step 2 runs the parse-email skill headlessly, one `opencode run` per downloaded
-email, over every file the readers returned.
+Downloaded email paths are pushed onto a thread-safe stack (`downloaded`,
+a queue.LifoQueue).
 
-模型选择完全来自 config.yaml 的 model 段：默认模型 -> 备用模型。
-单封邮件超时或返回 429 时立即切换下一个模型，只重试该封失败邮件，
-不会重跑其它已处理/成功的邮件。
+Step 2 starts one thread per model listed in config.yaml `model.available`:
+each thread pops one email at a time from the top of the stack and parses it
+headlessly with its own model (`opencode run` via parse_email_headless).
+On any error the unprocessed email is pushed back onto the stack and that
+thread exits; an empty stack also ends the thread. After all model threads
+finish, leftover emails (if any) are parsed once each with `model.backup`.
+All log lines carry the model in use.
 """
 
 import argparse
-import concurrent.futures
 import json
 import os
 import queue
@@ -38,7 +41,7 @@ from pathlib import Path
 # Allow the script to use the shared helper and logger from the repository root.
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR.parent))
-from config_loader import get_config
+from config_loader import config_file, get_config
 from logging_helper import get_logger
 
 logger = get_logger("process-email")
@@ -50,9 +53,6 @@ PARSE_EMAIL_TIMEOUT_SECONDS = 15 * 60
 IDLE_TIMEOUT_SECONDS = 120
 # 出现 429 后若长时间没有新输出，判定为限流失败并切换模型。
 RATE_LIMIT_IDLE_SECONDS = 30
-# 模型回退链完全来自 config.yaml 的 model 段：default -> backup。
-# 触发切换模型的失败原因。
-SWITCH_MODEL_REASONS = ("timeout", "rate_limit")
 RATE_LIMIT_PATTERN = re.compile(
     r"rate[ _-]?limit|too many requests|\"status(?:Code)?\"\s*:\s*429",
     re.IGNORECASE,
@@ -101,24 +101,6 @@ def find_opencode():
     if default.is_file():
         return str(default)
     raise FileNotFoundError("未找到 opencode 可执行文件")
-
-
-def build_model_chain(primary=None, config=None):
-    """Build the model chain from config.yaml's `model` section.
-
-    The default model is tried first; on timeout / 429 the backup model is
-    tried for the same email. `primary` (CLI --model) overrides the configured
-    default. No built-in model names are used.
-    """
-    model_config = (config or {}).get("model", {}) or {}
-    default_model = model_config.get("default")
-    backup_model = model_config.get("backup")
-    if not default_model:
-        raise ValueError("config.yaml 缺少 model.default")
-    chain = [primary or default_model]
-    if backup_model and backup_model not in chain:
-        chain.append(backup_model)
-    return chain
 
 
 def is_rate_limit(text):
@@ -295,42 +277,6 @@ def parse_email_headless(email_path, output_dir, model=None):
     }
 
 
-def parse_email_with_fallback(email_path, output_dir, model_chain):
-    """Parse one email, walking the model chain only on timeout / 429.
-
-    On those failures the next model is tried for this same email only; other
-    emails are never re-run.
-    """
-    last_result = None
-    for index, model in enumerate(model_chain):
-        try:
-            result = parse_email_headless(email_path, output_dir, model)
-        except Exception as error:  # keep the batch alive on unexpected errors
-            logger.error("[%s] parse-email 异常 (%s): %s", model or "default", Path(email_path).name, error)
-            result = {
-                "email": email_path,
-                "result": -1,
-                "message": str(error),
-                "reason": "error",
-                "model": model,
-            }
-        if result["result"] == 0:
-            return result
-        last_result = result
-        if result.get("reason") not in SWITCH_MODEL_REASONS:
-            break
-        if index + 1 < len(model_chain):
-            index += 1
-            logger.warning(
-                "parse-email %s 失败(%s)，更换模型重试 %s -> %s",
-                Path(email_path).name,
-                result.get("reason"),
-                model or "default",
-                model_chain[index] or "default",
-            )
-    return last_result
-
-
 def parse_jsonl(text):
     """Parse `opencode run --format json` newline-delimited JSON into records.
 
@@ -370,8 +316,107 @@ def summarize_records(records):
     return summary
 
 
-def run(date_text, print_log=False, max_workers=None, model=None):
-    """Download for one date, then headlessly parse every email in parallel."""
+def _scan_available_models(lines):
+    """Collect scalar `- "..."` items under model.available from raw config text.
+
+    config_loader._parse_yaml drops scalar list items, so the raw lines are
+    scanned instead. Returns models in file order (duplicates kept; the
+    caller dedupes).
+    """
+    models = []
+    in_model = False
+    model_indent = 0
+    in_list = False
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if in_list:
+            if stripped.startswith("- "):
+                item = stripped[2:].strip().strip("\"'").strip()
+                if item:
+                    models.append(item)
+                continue
+            in_list = False
+        if not in_model:
+            if re.match(r"^model\s*:\s*$", stripped):
+                in_model = True
+                model_indent = indent
+            continue
+        if indent <= model_indent:
+            in_model = False
+            continue
+        match = re.match(r"^available\s*:\s*(.*)$", stripped)
+        if match:
+            rest = match.group(1).split("#", 1)[0].strip()
+            if rest:
+                for part in re.split(r"[\[\],]", rest):
+                    item = part.strip().strip("\"'").strip()
+                    if item and item != ":":
+                        models.append(item)
+            else:
+                in_list = True
+    return models
+
+
+def _read_available_models(cfg):
+    """Return the model.available list (order-preserved, deduped)."""
+    model_cfg = cfg.get("model") or {}
+    models = []
+    value = model_cfg.get("available")
+    if isinstance(value, list):
+        models = [str(item).strip() for item in value if str(item).strip()]
+    if not models:
+        try:
+            lines = config_file().read_text(encoding="utf-8").splitlines()
+        except OSError as error:
+            logger.error("读取 config.yaml 失败，无法获取 model.available: %s", error)
+            return []
+        models = _scan_available_models(lines)
+    seen = set()
+    unique = []
+    for name in models:
+        if name not in seen:
+            seen.add(name)
+            unique.append(name)
+    return unique
+
+
+def _model_worker(model, stack, output_dir, stats, stats_lock):
+    """Pop emails from the stack top and parse each with this thread's model.
+
+    On any error the current (unprocessed) email is pushed back onto the stack
+    and the thread exits; an empty stack also ends the thread.
+    """
+    while True:
+        try:
+            email_path = stack.get_nowait()
+        except queue.Empty:
+            logger.info("[%s] 栈为空，线程退出", model)
+            return
+        try:
+            result = parse_email_headless(email_path, output_dir, model)
+            ok = result.get("result") == 0
+            detail = result.get("message", "")
+        except Exception as error:
+            ok = False
+            detail = str(error)
+            logger.error("[%s] parse-email 异常 (%s): %s", model, Path(email_path).name, error)
+        if ok:
+            with stats_lock:
+                stats["done"] += 1
+        else:
+            stack.put(email_path)
+            with stats_lock:
+                stats["pushed_back"] += 1
+            logger.warning("[%s] 出错，邮件写回栈并退出线程: %s (%s)", model, Path(email_path).name, detail)
+            return
+
+
+def run(date_text, print_log=False):
+    """Download for one date, then parse the stack: one thread per available
+    model, and the backup model for whatever is left over."""
     try:
         target_date = datetime.strptime(date_text, "%Y-%m-%d").date()
     except ValueError as error:
@@ -384,43 +429,81 @@ def run(date_text, print_log=False, max_workers=None, model=None):
     output_dir = (output_folder / str(target_date.year)).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    downloaded = []
+    downloaded = queue.LifoQueue()
+    all_emails = []
     for account in accounts:
         default_token = "GMAIL_APP_PASSWORD" if account["type"].lower() == "gmail" else "YAHOO_MAIL_TOKEN"
-        downloaded += download_account(account, date_text, default_token, print_log)
+        for path in download_account(account, date_text, default_token, print_log):
+            downloaded.put(path)
+            all_emails.append(path)
 
-    if not downloaded:
+    if not all_emails:
         logger.info("无邮件需要解析: %s", date_text)
         return {"result": 0, "message": "no emails", "emails": []}
 
-    model_chain = build_model_chain(model, cfg)
-    max_workers = max_workers or 1
+    available = _read_available_models(cfg)
+    backup = (cfg.get("model") or {}).get("backup")
     logger.info(
-        "并行解析 %d 封邮件 -> %s（模型链: %s）",
-        len(downloaded),
+        "并行解析 %d 封邮件 -> %s（模型: %s；备用: %s）",
+        len(all_emails),
         output_dir,
-        " -> ".join(item or "default" for item in model_chain),
+        ", ".join(available) if available else "无",
+        backup or "无",
     )
-    results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = [
-            pool.submit(parse_email_with_fallback, path, str(output_dir), model_chain)
-            for path in downloaded
-        ]
-        for future in concurrent.futures.as_completed(futures):
-            results.append(future.result())
 
-    failed = [r for r in results if r["result"] != 0]
-    if failed:
-        logger.error(
-            "解析失败 %d 封: %s",
-            len(failed),
-            [(Path(r["email"]).name, r.get("reason")) for r in failed[:5]],
+    stats = {"done": 0, "pushed_back": 0}
+    stats_lock = threading.Lock()
+    threads = []
+    for model in available:
+        thread = threading.Thread(
+            target=_model_worker,
+            args=(model, downloaded, str(output_dir), stats, stats_lock),
+            name=f"parse-{model}",
+            daemon=True,
         )
+        thread.start()
+        threads.append(thread)
+    for thread in threads:
+        thread.join()
+
+    # available 线程全部结束后，栈中剩余邮件用 backup 模型逐个处理一遍。
+    remaining = []
+    while True:
+        try:
+            remaining.append(downloaded.get_nowait())
+        except queue.Empty:
+            break
+    if remaining:
+        if not backup:
+            logger.error("栈中剩余 %d 封未处理邮件，但 config.yaml 缺少 model.backup", len(remaining))
+            for email_path in remaining:
+                downloaded.put(email_path)
+        else:
+            logger.info("[%s] 收尾处理栈中剩余 %d 封邮件", backup, len(remaining))
+            for email_path in remaining:
+                try:
+                    result = parse_email_headless(email_path, str(output_dir), backup)
+                    ok = result.get("result") == 0
+                    detail = result.get("message", "")
+                except Exception as error:
+                    ok = False
+                    detail = str(error)
+                    logger.error("[%s] parse-email 异常 (%s): %s", backup, Path(email_path).name, error)
+                if ok:
+                    stats["done"] += 1
+                else:
+                    downloaded.put(email_path)
+                    stats["pushed_back"] += 1
+                    logger.warning("[%s] 收尾失败，邮件写回栈: %s (%s)", backup, Path(email_path).name, detail)
+
+    leftover = downloaded.qsize()
+    message = f"parsed {stats['done']}/{len(all_emails)} emails -> {output_dir}"
+    if leftover:
+        message += f"; 栈中剩余 {leftover} 封未处理"
     summary = {
-        "result": -1 if failed else 0,
-        "message": f"parsed {len(downloaded) - len(failed)}/{len(downloaded)} emails -> {output_dir}",
-        "emails": downloaded,
+        "result": -1 if leftover else 0,
+        "message": message,
+        "emails": all_emails,
         "output": str(output_dir),
     }
     logger.info(summary["message"])
@@ -430,7 +513,7 @@ def run(date_text, print_log=False, max_workers=None, model=None):
 def main():
     parser = argparse.ArgumentParser(
         prog="process-email",
-        description="下载指定日期邮件并并行经 parse-email skill 解析到 {output-folder}/<year>。",
+        description="下载指定日期邮件并用 model.available 各起一线程经 parse-email skill 解析，剩余用 model.backup 收尾，结果写入 {output-folder}/<year>。",
     )
     parser.add_argument("date", help="处理日期，格式 YYYY-MM-DD")
     parser.add_argument(
@@ -440,22 +523,9 @@ def main():
         dest="print_log",
         help="同时将日志输出到终端",
     )
-    parser.add_argument(
-        "-w",
-        "--max-workers",
-        type=int,
-        default=None,
-        help="并行解析的进程数，默认 1",
-    )
-    parser.add_argument(
-        "-m",
-        "--model",
-        default=None,
-        help="覆盖默认(首个)模型；回退链仍为 默认 -> 备用",
-    )
     args = parser.parse_args()
-    logger.info("=======> 处理邮件 [%s]: %s", args.model or "configured default", args.date)
-    result = run(args.date, args.print_log, args.max_workers, args.model)
+    logger.info("=======> 处理邮件: %s", args.date)
+    result = run(args.date, args.print_log)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["result"] >= 0 else 1
 

@@ -35,3 +35,13 @@ email:
 model:
     default: "opencode/big-pickle"
     backup: "deepseek/deepseek-v4-flash"
+    # available model get from https://opencode.ai/docs/zh-cn/zen/
+    available:  
+        - "opencode/big-pickle"
+        - "opencode/ling-3.0-flash-fin-free"
+        - "opencode/muse-spark-1.3-contributor-free"
+        - "opencode/nemotron-3.5-lightning-free"
+        - "opencode/union-alpha"
+        - "opencode/mimo-v2.5-free"
+        - "opencode/nemotron-3-ultra-free"
+        

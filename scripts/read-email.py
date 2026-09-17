@@ -125,8 +125,8 @@ def unique_path(directory, sender, subject, date_str):
     # 自动解析各种标准的日期字符串并转为 datetime 对象
     dt = parsedate_to_datetime(date_str.strip())
     
-    # 转为毫秒级时间戳
-    ts = int(dt.timestamp() * 1000)
+    # 转为秒级时间戳
+    ts = int(dt.timestamp())
 
     base = f"{ts}-{safe_filename(sender, 'unknown-sender')}-{safe_filename(subject, 'no-subject')}"
     return directory / f"{base}.json"
