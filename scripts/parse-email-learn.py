@@ -1,15 +1,71 @@
 #!/usr/bin/env python3
-"""Check for questions.md and call parse-email-learn skill if file exists and is not empty."""
+"""Check questions.md and run the parse-email-learn skill when it has answers.
 
+The skill is invoked the same way process-email.py invokes parse-email: by
+shelling out to the opencode CLI, which discovers skills from
+{app-folder}/.opencode/skills.
+"""
+
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
-# Allow the script to use the shared helper and logger from the repository root.
+# Scripts run from {app-folder}/bin; the app-folder root is where
+# .opencode/skills and config.yaml live, so opencode runs from there.
 SCRIPT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPT_DIR.parent))
+APP_FOLDER = SCRIPT_DIR.parent
+
+
+def find_opencode():
+    """Locate the opencode binary (PATH first, then the default install dir)."""
+    which = shutil.which("opencode")
+    if which:
+        return which
+    default = Path.home() / ".opencode/bin/opencode"
+    if default.is_file():
+        return str(default)
+    return None
+
+
+def call_skill(output_folder):
+    """Invoke the parse-email-learn skill headlessly via `opencode run`."""
+    opencode = find_opencode()
+    if not opencode:
+        print("未找到 opencode 可执行文件")
+        return 1
+    prompt = f"parse-email-learn {output_folder}"
+    proc = subprocess.run(
+        [opencode, "run", "--auto", prompt],
+        cwd=str(APP_FOLDER),
+    )
+    return proc.returncode
+
+
+def has_answered_question(lines):
+    """Return whether any `[Response]:` marker is followed by non-empty content.
+
+    Content counts when it appears after the marker on the same line, or on a
+    following line before the next `[Response]:` / `##` heading.
+    """
+    marker = "[Response]:"
+    for index, line in enumerate(lines):
+        position = line.find(marker)
+        if position == -1:
+            continue
+        if line[position + len(marker):].strip():
+            return True
+        for following in lines[index + 1:]:
+            stripped = following.strip()
+            if stripped.startswith(marker) or stripped.startswith("##"):
+                break
+            if stripped:
+                return True
+    return False
+
 
 def main(argv=None):
-    """Check for questions.md and call parse-email-learn skill if file exists and is not empty."""
+    """Check for questions.md and call parse-email-learn skill if it has answered questions."""
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 1:
         print(f"用法: {Path(sys.argv[0]).name} <output-folder>")
@@ -22,35 +78,27 @@ def main(argv=None):
         print(f"questions.md 不存在: {questions_path}")
         return 0
 
-    # Check if questions.md is not empty (has non-zero length and non-empty characters)
-    if questions_path.stat().st_size == 0:
-        print(f"questions.md 文件为空: {questions_path}")
-        return 0
-
     try:
         with open(questions_path, "r", encoding="utf-8") as f:
-            content = f.read()
-            if not content.strip():
-                print(f"questions.md 文件内容为空: {questions_path}")
-                return 0
+            lines = f.readlines()
     except Exception as e:
         print(f"读取 questions.md 文件失败: {e}")
         return 1
 
-    # If file exists and is not empty, call parse-email-learn skill
-    print(f"questions.md 文件存在且不为空: {questions_path}")
+    # Only proceed when a [Response]: marker is followed by non-empty content.
+    if not has_answered_question(lines):
+        print(f"questions.md 无已回答的问题: {questions_path}")
+        return 0
+
+    print(f"questions.md 存在已回答的问题: {questions_path}")
     print("正在调用 parse-email-learn 技能...")
 
-    try:
-        # Call the parse-email-learn skill (lazy import: provided by runtime)
-        from skill import skill
-
-        result = skill("parse-email-learn", str(output_folder))
-        print(f"parse-email-learn 技能执行完成: {result}")
-        return 0
-    except Exception as e:
-        print(f"调用 parse-email-learn 技能失败: {e}")
-        return 1
+    result = call_skill(str(output_folder))
+    if result == 0:
+        print("parse-email-learn 技能执行完成")
+    else:
+        print(f"parse-email-learn 技能退出码 {result}")
+    return result
 
 
 if __name__ == "__main__":
