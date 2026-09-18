@@ -69,6 +69,33 @@ def reader_script(account_type):
     return SCRIPT_DIR / script
 
 
+def run_learn(output_dir):
+    """Run parse-email-learn.py for output_dir before parsing (best effort).
+
+    Processes answered questions in questions.md so experience.md is fresh
+    before new emails are classified. Never raises; failures only warn.
+    """
+    script = SCRIPT_DIR / "parse-email-learn.py"
+    logger.info("学习 questions.md: %s", output_dir)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script), str(output_dir)],
+            capture_output=True,
+            text=True,
+            timeout=30 * 60,
+        )
+    except Exception as error:
+        logger.warning("parse-email-learn 调用异常: %s", error)
+        return
+    for line in (proc.stdout or "").splitlines():
+        line = line.strip()
+        if line:
+            logger.info("[learn] %s", line)
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "")[-2000:].strip()
+        logger.warning("parse-email-learn 退出码 %d: %s", proc.returncode, tail)
+
+
 def download_account(account, date_text, token_default, print_log=False):
     """Run one reader for one account; return list of saved email JSON paths."""
     script = reader_script(account["type"])
@@ -456,6 +483,8 @@ def run(date_text, print_log=False):
     if not all_emails:
         logger.info("无邮件需要解析: %s", date_text)
         return {"result": 0, "message": "no emails", "emails": []}
+
+    run_learn(str(output_dir))
 
     available = _read_available_models(cfg)
     backup = (cfg.get("model") or {}).get("backup")

@@ -1,6 +1,6 @@
 ---
 name: parse-email
-description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断邮件类型：账单/receipt 提取字段到 billing-tax.csv、收入打款通知提取字段到 income.csv (mode A 工作模式)，或处理输出路径下 questions.md 中的用户回复 (mode B 学习模式)。Use when given an email json to classify, an email 解析 task, or a request to 学习经验/处理问答。
+description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断邮件类型：账单/receipt 提取字段到 billing-tax.csv、收入打款通知提取字段到 income.csv。Use when given an email json to classify and extract financial data for tax reporting.
 ---
 
 # parse-email
@@ -8,24 +8,20 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 处理已保存的 email JSON，判断它的类型：
 - **账单 / receipt** → 解码附件、分析内容并提取字段写入 `billing-tax.csv`；
 - **收入打款通知** → 用与 receipt 相同的 schema 提取字段写入 `income.csv`；
-- 无法判断 → 沉淀问题等用户回答，并从回答中总结经验（`experience.md`）。
 
 ## 调用形式
 
-- **Mode A（工作模式）**：`parse-email <input-email.json> <output-path>`
-- **Mode B（学习模式）**：`parse-email --learn <output-path>`
+- **parse-email <input-email.json> <output-path>**
 
-`<output-path>` 用于存放 `billing-tax.csv`、`income.csv`、`questions.md`、
-`experience.md` 与解码后的附件目录 `attachments/`。
+`<output-path>` 用于存放 `billing-tax.csv`、`income.csv`、
+与解码后的附件目录 `attachments/`。
 
 **日志**：每个主要步骤用 `write-log` 记录（logger 名 `parse-email`）：
 `python3 scripts/write-log.py parse-email <message>`。
 
 ---
 
-## Mode A - 工作模式
-
-### Step 0. 检查是否已处理
+## Step 0. 检查是否已处理
 
 1. 将 `<input-email.json>` 转换为规范化全路径。
 2. 如果 `<output-path>/billing-tax.csv` 或 `<output-path>/income.csv` 存在，读取
@@ -40,11 +36,9 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 
 1. 确认 `<input-email.json>` 存在，且是合法 email JSON（有 `date`、`sender`、
    `subject`、`body`、`attachments` 字段）。
-2. **阅读 `<output-path>/experience.md`（若存在）**，结合既有经验辅助
-   接下来的类型判断与字段提取。
-3. 写日志：`开始处理 <input-email.json 全路径>`
+2. 写日志：`开始处理 <input-email.json 全路径>`
 
-### Step 2. 判断邮件类型（账单 / 收入打款 / 无法判断）
+### Step 2. 判断邮件类型（账单 / 收入打款通知）
 
 **账单 / receipt 依据**：
 
@@ -60,7 +54,7 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
 - 通常含收款编号、到账日期，金额为正向收入（也可能含退款等扣减项）。
 
 **应跳过（不记入任何 CSV）**：按 Step 1 读取的 `experience.md` 中"跳过"规则判断，
-命中则写日志 `跳过非交易邮件: <input-email.json>` 后立即结束。
+命中则写日志 `跳过非交易邮件: <input-email.json> (<适用规则>)` 后立即结束。
 
 **若无法判断**：
 
@@ -181,41 +175,6 @@ description: Parse a saved email JSON (输出自 read-gmail/read-yahoo) to判断
      收入侧记扣减后的净额，扣减明细放入备注；
    - 缺失字段留空。
 6. 写日志：`写 income.csv 成功: {charge_type}/{charge_subtype}:{amount} {merchant}`
-
----
-
-## Mode B - 学习模式
-
-### Step 1
-
-读取 `<output-path>/questions.md`（不存在则写日志
-`questions.md 不存在` 并结束）。
-
-### Step 2
-
-对每一个已经回答的 question（其 `[Response]:` 后跟有内容）：
-
-1. **若用户判断该邮件是账单 / receipt** → 执行 Mode A 的 Step 3-4
-   （解码、分析、写 `billing-tax.csv`）；
-2. **若用户判断该邮件是收入打款通知** → 执行 Mode A 的 Step 5-6
-   （解码、分析、写 `income.csv`）；
-3. **总结经验**：从用户回答中提炼“这类邮件如何识别、上次误判原因是什么、
-   下次遇到应看哪些字段”，追加到 `<output-path>/experience.md`：
-
-   ```markdown
-   ## {日期} - Question {序号}
-   - email: {路径}
-   - 结论: {用户判断}
-   - 经验: {从本次学到的识别/提取要点}
-   ```
-
-4. **从 questions.md 中删除**这条已处理的 question 及其 `[Response]`；
-5. 写日志：`已处理并学习 Question {序号}`。
-
-### Step 3
-
-若没有任何已回答的问题 → 写日志
-`questions.md 无待处理回复`，结束。
 
 ---
 
