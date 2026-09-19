@@ -36,7 +36,8 @@ def call_skill(output_folder):
         return 1
     prompt = f"parse-email-learn {output_folder}"
     proc = subprocess.run(
-        [opencode, "run", "--auto", prompt],
+        # set a timeout 2 minutes
+        ["gtimeout", "120", "opencode", "run", "--auto", prompt],
         cwd=str(APP_FOLDER),
     )
     return proc.returncode

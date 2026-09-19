@@ -41,7 +41,7 @@ description: Process unanswered email classification questions from questions.md
    - 经验: {从本次学到的识别/提取要点}
    ```
 
-4. **从 questions.md 中删除**这条已处理的 question 及其 `[Response]`；
+4. **从 questions.md 中删除**这条已学习过的 question 及其 `[Response]`；
 5. 写日志：`已处理并学习 Question {序号}`。
 
 ## Step 3
