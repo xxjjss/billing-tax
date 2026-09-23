@@ -61,6 +61,13 @@ RATE_LIMIT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# 收尾(backup)模型全局失败上限：失败累计达到 config model.backup-retry 即停止
+# backup 阶段（合计，不限单封邮件），两次尝试之间按 2 的幂退避，
+# 单次退避封顶 BACKUP_RETRY_MAX_BACKOFF_SECONDS。
+DEFAULT_BACKUP_RETRIES = 3
+BACKUP_RETRY_BASE_DELAY_SECONDS = 5
+BACKUP_RETRY_MAX_BACKOFF_SECONDS = 60
+
 
 def reader_script(account_type):
     script = READER_BY_TYPE.get((account_type or "").lower())
@@ -415,6 +422,25 @@ def _read_available_models(cfg):
     return unique
 
 
+def _read_backup_retries(cfg):
+    """Return model.backup-retry: cumulative backup failures before stopping (default 3)."""
+    value = (cfg.get("model") or {}).get("backup-retry", DEFAULT_BACKUP_RETRIES)
+    try:
+        retries = int(value)
+    except (TypeError, ValueError):
+        logger.warning("model.backup-retry 非法(%r)，回退默认 %d", value, DEFAULT_BACKUP_RETRIES)
+        return DEFAULT_BACKUP_RETRIES
+    return max(1, retries)
+
+
+def _backup_backoff_seconds(attempt):
+    """Exponential backoff for the given 1-based attempt, capped."""
+    return min(
+        BACKUP_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1)),
+        BACKUP_RETRY_MAX_BACKOFF_SECONDS,
+    )
+
+
 def _model_worker(model, stack, output_dir, email_count, email_count_lock, stats, stats_lock):
     """Pop emails from the stack top and parse each with this thread's model.
 
@@ -528,8 +554,15 @@ def run(date_text, print_log=False):
             for email_path in remaining:
                 downloaded.put(email_path)
         else:
-            logger.info("[%s] 收尾处理栈中剩余 %d 封邮件", backup, len(remaining))
-            for email_path in remaining:
+            retries = _read_backup_retries(cfg)
+            logger.info(
+                "[%s] 收尾处理栈中剩余 %d 封邮件（失败上限 %d 次，合计）",
+                backup,
+                len(remaining),
+                retries,
+            )
+            failures = 0
+            for index, email_path in enumerate(remaining):
                 try:
                     result = parse_email_headless(email_path, str(output_dir), backup)
                     ok = result.get("result") == 0
@@ -540,10 +573,31 @@ def run(date_text, print_log=False):
                     logger.error("[%s] parse-email 异常 (%s): %s", backup, Path(email_path).name, error)
                 if ok:
                     stats["done"] += 1
-                else:
-                    downloaded.put(email_path)
-                    stats["pushed_back"] += 1
-                    logger.warning("[%s] 收尾失败，邮件写回栈: %s (%s)", backup, Path(email_path).name, detail)
+                    continue
+                failures += 1
+                downloaded.put(email_path)
+                stats["pushed_back"] += 1
+                logger.warning(
+                    "[%s] 收尾失败(%d/%d)，邮件写回栈: %s (%s)",
+                    backup,
+                    failures,
+                    retries,
+                    Path(email_path).name,
+                    detail,
+                )
+                if failures >= retries:
+                    logger.error(
+                        "[%s] 收尾失败累计达上限(%d)，停止 backup 模型，剩余 %d 封写回栈",
+                        backup,
+                        retries,
+                        len(remaining) - index - 1,
+                    )
+                    for pending in remaining[index + 1:]:
+                        downloaded.put(pending)
+                    break
+                delay = _backup_backoff_seconds(failures)
+                logger.info("[%s] %ds 后进行下一次 backup 尝试", backup, delay)
+                time.sleep(delay)
 
     leftover = downloaded.qsize()
     message = f"parsed {stats['done']}/{len(all_emails)} emails -> {output_dir}"
