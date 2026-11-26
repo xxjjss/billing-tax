@@ -34,7 +34,7 @@ email:
 
 model:
     default: "opencode/big-pickle"
-    backup: "deepseek/deepseek-v4-flash"
+    backup: "deepseek/deepseek-flash"
     # 收尾(backup 模型)失败累计上限：达到该次数即停止 backup（全局合计，不限单封邮件）。
     backup-retry: 3
     # available model get from https://opencode.ai/docs/zh-cn/zen/
