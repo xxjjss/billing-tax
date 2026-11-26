@@ -75,7 +75,7 @@ def decode_part_payload(part):
         return payload.decode("utf-8", errors="replace")
 
 
-def extract_message(message: Message, raw_message):
+def extract_message(message: Message, raw_message, email_address="", provider_name=""):
     """Convert one MIME message into JSON-compatible data."""
     sender_header = decode_mime(message.get("From", ""))
     sender_name, sender_email = parseaddr(sender_header)
@@ -114,6 +114,7 @@ def extract_message(message: Message, raw_message):
         "body": "\n\n".join(body_parts),
         "attachments": attachments,
         "raw_eml_base64": base64.b64encode(raw_message).decode("ascii"),
+        "browser_link": _get_browser_link(email_address, message, provider_name),
     }
 
 
@@ -132,10 +133,21 @@ def unique_path(directory, sender, subject, date_str):
     return directory / f"{base}.json"
 
 
-def quote_mailbox(name):
-    """Quote an IMAP mailbox name when it contains atom-special characters."""
-    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+def _get_browser_link(email_address, message, provider_name):
+    """Generate a browser access link for the email."""
+    message_id = message.get("Message-ID", "").strip()
+    if not message_id:
+        return ""
+    
+    # Strip < and > from Message-ID
+    message_id = message_id.strip('<>')
+    
+    if provider_name == "Gmail":
+        return f"https://mail.google.com/mail/u/0/#inbox/{message_id}"
+    elif provider_name == "Yahoo":
+        return f"https://mail.yahoo.com/d/react?type=mail&fid={message_id}"
+    
+    return ""
 
 
 def decode_modified_utf7(value):
@@ -311,7 +323,7 @@ def read_day(
                         f"UID {message_uid.decode(errors='replace')} 没有 RFC822 数据 ({folder})"
                     )
                 message = email.message_from_bytes(raw_message)
-                record = extract_message(message, raw_message)
+                record = extract_message(message, raw_message, email_address, provider_name)
                 message_id = record["message_id"]
                 if message_id:
                     if message_id in seen_message_ids:

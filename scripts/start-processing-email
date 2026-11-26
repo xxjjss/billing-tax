@@ -165,10 +165,10 @@ def main():
     except (OSError, ValueError) as error:
         return fail(f"无法读取跟踪日期 {TRACKING_FILE}: {error}")
 
-    cutoff = datetime.now() - timedelta(hours=48)
+    cutoff = datetime.now() - timedelta(hours=96)
     if datetime.combine(processing_date, datetime.min.time()) >= cutoff:
         return fail(
-            f"跟踪日期 {date_text} 距当前不足 48 小时，暂不处理；"
+            f"跟踪日期 {date_text} 距当前不足 96 小时，暂不处理；"
             "跟踪文件日期保持不变"
         )
 
